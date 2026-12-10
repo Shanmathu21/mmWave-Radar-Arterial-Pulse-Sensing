@@ -1,0 +1,187 @@
+Board Information Report
+Filename     : C:\Altium projects\PPG_DEV\PCB_PPG.PcbDoc
+Date         : 23/11/2026
+Time         : 11:02:07
+Time Elapsed : 00:00:00
+
+General
+    Board Size, 575.128milsx1375.227mils
+    Components on board, 17
+count : 2
+
+Routing Information
+    Routing completion, 100.00%
+    Connections, 58
+    Connections routed, 58
+    Connections remaining, 0
+count : 4
+
+Layer, Arcs, Pads, Vias, Tracks, Texts, Fills, Regions, ComponentBodies
+    Top Layer, 0, 24, 0, 67, 0, 0, 1, 0
+    Top Below, 0, 0, 0, 13, 0, 0, 1, 0
+    Bottom Above, 0, 0, 0, 0, 0, 0, 1, 0
+    Bottom Layer, 0, 58, 0, 163, 0, 0, 4, 0
+    Mechanical 1, 4, 0, 0, 4, 0, 0, 0, 3
+    Top Assembly, 0, 0, 0, 8, 2, 0, 0, 0
+    Top Courtyard, 0, 0, 0, 8, 0, 0, 0, 0
+    Top Component Center, 0, 0, 0, 4, 0, 0, 0, 0
+    Top Component Outline, 0, 0, 0, 0, 0, 0, 0, 0
+    Bottom Component Outline, 0, 0, 0, 0, 0, 0, 0, 0
+    Mechanical 13, 0, 0, 0, 47, 1, 0, 0, 7
+    Bottom Assembly, 0, 0, 0, 8, 0, 0, 0, 0
+    Mechanical 15, 0, 0, 0, 78, 0, 0, 2, 0
+    Bottom Courtyard, 0, 0, 0, 12, 0, 0, 0, 0
+    Top 3D Body, 0, 0, 0, 8, 0, 0, 0, 2
+    Bottom 3D Body, 0, 0, 0, 0, 0, 0, 0, 2
+    Top Designator, 0, 0, 0, 0, 0, 0, 0, 0
+    Bottom Designator, 0, 0, 0, 0, 2, 0, 0, 0
+    Bottom Component Center, 0, 0, 0, 0, 0, 0, 0, 0
+    Multi-Layer, 0, 0, 53, 0, 0, 0, 1, 0
+    Top Paste, 0, 0, 0, 0, 0, 0, 0, 0
+    Top Overlay, 2, 0, 0, 16, 7, 0, 1, 0
+    Top Solder, 0, 0, 0, 0, 0, 0, 0, 0
+    Bottom Solder, 0, 0, 0, 0, 0, 0, 0, 0
+    Bottom Overlay, 2, 0, 0, 20, 30, 0, 0, 0
+    Bottom Paste, 0, 0, 0, 0, 0, 0, 0, 0
+    Drill Guide, 0, 0, 0, 0, 0, 0, 0, 0
+    Keep-Out Layer, 0, 0, 0, 0, 0, 0, 1, 0
+    Drill Drawing, 0, 0, 0, 0, 0, 0, 0, 0
+count : 29
+
+Drill Pairs, Vias
+    Top Layer - Bottom Layer, 53
+count : 1
+
+Layer, Sq.In., Sq.MM., Percent of layer
+    Top Layer, 0.628, 405.277, 80%
+    Top Below, 0.648, 418.239, 83%
+    Bottom Above, 0.654, 421.913, 84%
+    Bottom Layer, 0.592, 381.871, 76%
+count : 4
+
+Non-Plated Hole Size, Pads, Vias
+    0mils, 22, 0
+count : 1
+
+Plated Hole Size, Pads, Vias
+    0mils, 60, 0
+    12mils, 0, 51
+    122.047mils, 0, 2
+count : 3
+
+Non-Plated Slot Size / Length, Pads
+count : 0
+
+Plated Slot Size / Length, Pads
+count : 0
+
+Non-Plated Square Hole Size, Pads
+count : 0
+
+Plated Square Hole Size, Pads
+count : 0
+
+Top Layer Annular Ring Size, Count
+    8mils, 51
+    15.748mils, 2
+count : 2
+
+Mid Layer Annular Ring Size, Count
+    8mils, 51
+    15.748mils, 2
+count : 2
+
+Bottom Layer Annular Ring Size, Count
+    8mils, 51
+    15.748mils, 2
+count : 2
+
+Pad Solder Mask, Count
+    0mils, 82
+count : 1
+
+Pad Paste Mask, Count
+    0mils, 82
+count : 1
+
+Pad Pwr/Gnd Expansion, Count
+    20mils, 82
+count : 1
+
+Pad Relief Conductor Width, Count
+    10mils, 82
+count : 1
+
+Pad Relief Air Gap, Count
+    10mils, 82
+count : 1
+
+Pad Relief Entries, Count
+    4, 82
+count : 1
+
+Via Solder Mask, Count
+    0mils, 30
+    4mils, 23
+count : 2
+
+Via Pwr/Gnd Expansion, Count
+    20mils, 53
+count : 1
+
+Track Width, Count
+    1mils, 10
+    1.969mils, 44
+    3mils, 10
+    3.937mils, 68
+    5mils, 10
+    6mils, 36
+    7.874mils, 51
+    8mils, 15
+    10mils, 212
+count : 9
+
+Arc Line Width, Count
+    3.937mils, 2
+    9.843mils, 2
+    10mils, 4
+count : 3
+
+Arc Radius, Count
+    1.969mils, 2
+    4.921mils, 2
+    100.545mils, 4
+count : 3
+
+Arc Degrees, Count
+    90, 4
+    180, 2
+    360, 2
+count : 3
+
+Text Height, Count
+    10mils, 2
+    19.685mils, 14
+    20mils, 2
+    23.622mils, 2
+    39.37mils, 2
+    50mils, 1
+    60mils, 19
+count : 7
+
+Text Width, Count
+    1.969mils, 2
+    3mils, 4
+    3.937mils, 2
+    4.921mils, 14
+    5mils, 1
+    10mils, 19
+count : 6
+
+Net Track Width, Count
+    3mils, 14
+count : 1
+
+Net Via Size, Count
+    24mils, 14
+count : 1
