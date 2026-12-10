@@ -1,0 +1,204 @@
+Board Information Report
+Filename     : C:\Users\Public\Documents\Altium\FYP_RADAR - re\PCB_FYP_R1.PcbDoc
+Date         : 23/11/2026
+Time         : 11:01:18
+Time Elapsed : 00:00:00
+
+General
+    Board Size, 1950milsx1350mils
+    Components on board, 89
+count : 2
+
+Routing Information
+    Routing completion, 100.00%
+    Connections, 272
+    Connections routed, 272
+    Connections remaining, 0
+count : 4
+
+Layer, Arcs, Pads, Vias, Tracks, Texts, Fills, Regions, ComponentBodies
+    Top Layer, 0, 184, 0, 397, 0, 0, 7, 0
+    Top_Below Layer, 0, 0, 0, 48, 0, 0, 3, 0
+    Bottom_Above Layer, 0, 0, 0, 0, 0, 0, 2, 0
+    Bottom Layer, 0, 211, 0, 313, 0, 0, 3, 0
+    Mechanical 1, 5, 0, 0, 9, 0, 0, 0, 7
+    Top Component Center, 0, 0, 0, 28, 0, 0, 0, 0
+    Top Assembly, 0, 0, 0, 202, 14, 0, 0, 8
+    Bottom Assembly, 0, 0, 0, 194, 5, 0, 0, 25
+    Top Courtyard, 0, 0, 0, 266, 0, 0, 0, 0
+    Bottom Courtyard, 0, 0, 0, 192, 0, 0, 1, 0
+    Top 3D Body, 0, 0, 0, 56, 0, 0, 0, 39
+    Bottom 3D Body, 0, 0, 0, 16, 0, 0, 0, 4
+    Top Designator, 0, 0, 0, 0, 25, 0, 0, 0
+    Bottom Designator, 0, 0, 0, 0, 0, 0, 0, 0
+    Bottom Component Center, 0, 0, 0, 8, 0, 0, 0, 0
+    Multi-Layer, 0, 10, 93, 0, 0, 0, 1, 0
+    Top Paste, 0, 0, 0, 0, 0, 0, 0, 0
+    Top Overlay, 8, 0, 0, 77, 108, 0, 14, 0
+    Top Solder, 0, 0, 0, 0, 0, 0, 0, 0
+    Bottom Solder, 0, 0, 0, 0, 0, 0, 0, 0
+    Bottom Overlay, 11, 0, 0, 52, 76, 0, 0, 0
+    Bottom Paste, 0, 0, 0, 0, 0, 0, 0, 0
+    Drill Guide, 0, 0, 0, 0, 0, 0, 0, 0
+    Keep-Out Layer, 0, 0, 0, 0, 0, 0, 0, 0
+    Drill Drawing, 0, 0, 0, 0, 0, 0, 0, 0
+count : 25
+
+Drill Pairs, Vias
+    Top Layer - Bottom Layer, 93
+count : 1
+
+Layer, Sq.In., Sq.MM., Percent of layer
+    Top Layer, 2.004, 1293.157, 77%
+    Top_Below Layer, 2.234, 1441.166, 86%
+    Bottom_Above Layer, 2.31, 1490.507, 89%
+    Bottom Layer, 1.904, 1228.189, 73%
+count : 4
+
+Non-Plated Hole Size, Pads, Vias
+    0mils, 77, 0
+    25.591mils, 2, 0
+count : 2
+
+Plated Hole Size, Pads, Vias
+    0mils, 318, 0
+    12mils, 0, 89
+    39.37mils, 2, 0
+    40.158mils, 6, 0
+    123mils, 0, 4
+count : 5
+
+Non-Plated Slot Size / Length, Pads
+count : 0
+
+Plated Slot Size / Length, Pads
+count : 0
+
+Non-Plated Square Hole Size, Pads
+count : 0
+
+Plated Square Hole Size, Pads
+count : 0
+
+Top Layer Annular Ring Size, Count
+    -12.795mils, 2
+    3mils, 4
+    8mils, 13
+    12mils, 76
+    20.866mils, 6
+    21.654mils, 2
+count : 6
+
+Mid Layer Annular Ring Size, Count
+    -12.795mils, 2
+    3mils, 4
+    8mils, 13
+    12mils, 76
+    20.866mils, 6
+    21.654mils, 2
+count : 6
+
+Bottom Layer Annular Ring Size, Count
+    -12.795mils, 2
+    3mils, 4
+    8mils, 13
+    12mils, 76
+    20.866mils, 6
+    21.654mils, 2
+count : 6
+
+Pad Solder Mask, Count
+    0mils, 200
+    2mils, 54
+    4mils, 151
+count : 3
+
+Pad Paste Mask, Count
+    0mils, 405
+count : 1
+
+Pad Pwr/Gnd Expansion, Count
+    20mils, 405
+count : 1
+
+Pad Relief Conductor Width, Count
+    10mils, 405
+count : 1
+
+Pad Relief Air Gap, Count
+    10mils, 405
+count : 1
+
+Pad Relief Entries, Count
+    4, 405
+count : 1
+
+Via Solder Mask, Count
+    4mils, 93
+count : 1
+
+Via Pwr/Gnd Expansion, Count
+    20mils, 93
+count : 1
+
+Track Width, Count
+    1mils, 61
+    1.969mils, 294
+    3.937mils, 387
+    5.906mils, 22
+    6mils, 20
+    7.874mils, 307
+    8mils, 276
+    10mils, 432
+    15mils, 59
+count : 9
+
+Arc Line Width, Count
+    3.937mils, 4
+    7.874mils, 5
+    9.843mils, 10
+    10mils, 5
+count : 4
+
+Arc Radius, Count
+    1.969mils, 7
+    3.937mils, 2
+    4.921mils, 10
+    95.132mils, 1
+    99.92mils, 1
+    100mils, 1
+    100mils, 1
+    100mils, 1
+count : 8
+
+Arc Degrees, Count
+    90, 5
+    180, 9
+    360, 10
+count : 3
+
+Text Height, Count
+    12mils, 2
+    20mils, 93
+    23.622mils, 25
+    39.37mils, 18
+    50mils, 1
+    60mils, 89
+count : 6
+
+Text Width, Count
+    1.969mils, 25
+    3mils, 3
+    3.937mils, 18
+    4mils, 2
+    5mils, 91
+    10mils, 89
+count : 6
+
+Net Track Width, Count
+    10mils, 58
+count : 1
+
+Net Via Size, Count
+    50mils, 58
+count : 1
