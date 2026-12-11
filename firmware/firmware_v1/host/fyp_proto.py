@@ -1,0 +1,193 @@
+"""Host-side parser for the FYP_RADAR USB CDC packet stream. Must match firmware/src/protocol.h.
+
+Header (little-endian, 20 B): magic u32 'FYPR'=0x52505946, type u8, version u8, flags u16,
+seq u32 (per type), t_us u32 (shared MCU TIM2 1 MHz), length u32; then payload; then CRC32 (zlib) over header+payload.
+"""
+import struct
+import zlib
+
+import serial
+from serial.tools import list_ports
+
+MAGIC = 0x52505946
+MAGIC_BYTES = struct.pack("<I", MAGIC)
+HDR = struct.Struct("<IBBHIII")
+TYPES = {1: "heartbeat", 2: "log", 3: "radar", 4: "ppg", 5: "imu", 6: "flash"}
+USB_VID, USB_PID = 0x0483, 0x5740
+MAX_PAYLOAD = 256 * 1024
+
+HB = struct.Struct("<IIIBBH7III")   # hb_payload_t (PKT_TYPE_COUNT = 7 dropped counters)
+
+
+def find_port():
+    for p in list_ports.comports():
+        if p.vid == USB_VID and p.pid == USB_PID:
+            return p.device, p.serial_number
+    return None, None
+
+
+def open_port(port=None):
+    if port is None:
+        port, _ = find_port()
+        if port is None:
+            raise IOError("FYP Radar Board (USB 0483:5740) not found - is the firmware running and USB-C connected?")
+    s = serial.Serial(port, timeout=0.05)   # baud is irrelevant for CDC; pyserial raises DTR on open
+    s.dtr = True
+    return s
+
+
+class Parser:
+    """Feed raw bytes; yields (type, seq, t_us, payload). Tracks CRC errors, resyncs and per-type seq gaps."""
+
+    def __init__(self):
+        self.buf = bytearray()
+        self.crc_errors = 0
+        self.resync_bytes = 0
+        self.last_seq = {}
+        self.gaps = {}
+        self.counts = {}
+
+    def feed(self, data):
+        self.buf += data
+        out = []
+        while True:
+            i = self.buf.find(MAGIC_BYTES)
+            if i < 0:
+                keep = len(self.buf) - 3 if len(self.buf) > 3 else 0
+                self.resync_bytes += keep
+                del self.buf[:keep]
+                break
+            if i:
+                self.resync_bytes += i
+                del self.buf[:i]
+            if len(self.buf) < HDR.size:
+                break
+            magic, typ, ver, flags, seq, t_us, length = HDR.unpack_from(self.buf)
+            if length > MAX_PAYLOAD:
+                del self.buf[:1]
+                self.resync_bytes += 1
+                continue
+            total = HDR.size + length + 4
+            if len(self.buf) < total:
+                break
+            body = bytes(self.buf[:HDR.size + length])
+            crc = struct.unpack_from("<I", self.buf, HDR.size + length)[0]
+            if zlib.crc32(body) & 0xFFFFFFFF != crc:
+                self.crc_errors += 1
+                del self.buf[:1]
+                continue
+            del self.buf[:total]
+            if typ in self.last_seq and seq != (self.last_seq[typ] + 1) & 0xFFFFFFFF:
+                self.gaps[typ] = self.gaps.get(typ, 0) + ((seq - self.last_seq[typ] - 1) & 0xFFFFFFFF)
+            self.last_seq[typ] = seq
+            self.counts[typ] = self.counts.get(typ, 0) + 1
+            out.append((typ, seq, t_us, body[HDR.size:]))
+        return out
+
+
+class Unwrap32:
+    """Unwrap the 32-bit microsecond counter into a monotonically increasing 64-bit value."""
+
+    def __init__(self):
+        self.last = None
+        self.hi = 0
+
+    def __call__(self, v):
+        if self.last is not None and v < self.last and self.last - v > 0x80000000:
+            self.hi += 1 << 32
+        self.last = v
+        return self.hi + v
+
+
+# ---- PKT_RADAR (firmware/src/radar.h radar_frame_hdr_t, 24 B) ----
+import numpy as np  # noqa: E402
+
+RADAR_HDR = struct.Struct("<IHHHBBIII")
+RADAR_FLAG_FIFO_OU_ERR, RADAR_FLAG_SPI_ERR = 0x01, 0x02
+
+
+def parse_radar(payload):
+    """-> (hdr dict, gsr0, raw FIFO bytes)"""
+    f = RADAR_HDR.unpack_from(payload)
+    hdr = dict(zip(("frame_idx", "cfg_id", "n_samples", "n_chirps", "rx_mask", "flags", "words", "fstat",
+                    "read_latency_us"), f))
+    gsr0 = payload[RADAR_HDR.size]
+    raw = payload[RADAR_HDR.size + 4: RADAR_HDR.size + 4 + 3 * hdr["words"]]
+    return hdr, gsr0, raw
+
+
+def deinterleave(raw, n_samples, n_chirps, n_rx):
+    """FIFO bytes -> uint16 array (rx, chirps, samples), the Infineon GUI radar.npy layout per frame.
+    FIFO word = 24 bit MSB first = two 12-bit samples (DS §5.2). With several RX the samples are interleaved
+    RX1,RX2,RX3 per sampling instant (DS Fig. 42 mode 3 / Fig. 58), chirp after chirp."""
+    b = np.frombuffer(raw, dtype=np.uint8).reshape(-1, 3).astype(np.uint16)
+    s = np.empty(b.shape[0] * 2, dtype=np.uint16)
+    s[0::2] = (b[:, 0] << 4) | (b[:, 1] >> 4)
+    s[1::2] = ((b[:, 1] & 0x0F) << 8) | b[:, 2]
+    return s.reshape(n_chirps, n_samples, n_rx).transpose(2, 0, 1)
+
+
+# ---- PKT_PPG (firmware/src/ppg.h ppg_pkt_hdr_t, 20 B) ----
+PPG_HDR = struct.Struct("<IHBBHBBII")
+PPG_FS_POS = (1 << 19) - 1          # MAX86174 20-bit two's complement positive full scale (524287)
+
+
+def parse_ppg(payload):
+    """-> (hdr dict, tags uint8[n], values int32[n]); FIFO word = tag[23:20] + data[19:0] two's complement
+    (MAX86174 DS p.29-30). Tag 0 = MEAS1 PPG1, 6 = MEAS1 PPG2, 0xD ALC overflow, 0xE exposure overflow."""
+    f = PPG_HDR.unpack_from(payload)
+    hdr = dict(zip(("frame_idx", "n_samples", "status1", "status2", "fifo_count", "ovf", "flags", "int_t_us",
+                    "read_latency_us"), f))
+    raw = np.frombuffer(payload, dtype=np.uint8, count=3 * hdr["n_samples"], offset=PPG_HDR.size).reshape(-1, 3)
+    raw = raw.astype(np.int32)
+    tags = (raw[:, 0] >> 4).astype(np.uint8)
+    v = ((raw[:, 0] & 0x0F) << 16) | (raw[:, 1] << 8) | raw[:, 2]
+    v = np.where(v & 0x80000, v - (1 << 20), v).astype(np.int32)
+    return hdr, tags, v
+
+
+# ---- host -> device commands (firmware/src/cmd.h) ----
+CMD_INFO, CMD_PPG_CFG, CMD_BOOTLOADER = 0x40, 0x41, 0x42
+_cmd_seq = [0]
+
+
+def make_cmd(ctype, payload=b""):
+    """Same framing as device packets: header + payload + zlib CRC32."""
+    _cmd_seq[0] += 1
+    body = HDR.pack(MAGIC, ctype, 1, 0, _cmd_seq[0], 0, len(payload)) + payload
+    return body + struct.pack("<I", zlib.crc32(body) & 0xFFFFFFFF)
+
+
+PPG_ADC_UA = (4, 8, 16, 32)            # MEASx_PPGy_ADC_RGE 0..3 (DS p.64)
+PPG_TINT_US = (14.6, 29.2, 58.6, 117.1)  # MEASx_TINT 0..3 (DS p.63)
+
+
+def ppg_cfg_payload(led_ma=4.0, adc_ua=32, tint_us=117.1, fps=64):
+    """LED1 current in 0.125 mA steps (32 mA range, DS p.66); frame rate = 32768 / FR_CLK_DIV (DS p.22)."""
+    led_pa = int(round(led_ma / 0.125))
+    if not 0 <= led_pa <= 255:
+        raise ValueError("LED current must be 0..31.875 mA (32 mA range)")
+    adc = PPG_ADC_UA.index(adc_ua)
+    tint = min(range(4), key=lambda i: abs(PPG_TINT_US[i] - tint_us))
+    div = int(round(32768 / fps))
+    return struct.pack("<HBBB", div, led_pa, adc, tint)
+
+
+# ---- PKT_IMU (firmware/src/imu.h imu_pkt_t, 28 B) ----
+IMU_PKT = struct.Struct("<III6hhBBI")
+
+
+def parse_imu(payload):
+    """-> (hdr dict, [ax, ay, az, gx, gy, gz] raw int16). Scales: +-4 g 8192 LSB/g, +-500 dps 65.536 LSB/dps,
+    temp degC = temp/512 + 23, sensortime 39.0625 us/LSB (Bosch bmi2_defs.h)."""
+    f = IMU_PKT.unpack_from(payload)
+    hdr = {"idx": f[0], "int_t_us": f[1], "sensortime": f[2], "temp": f[9], "flags": f[10], "read_latency_us": f[12]}
+    return hdr, list(f[3:9])
+
+
+# ---- flash recorder (firmware/src/cmd.h, flashlog.h) ----
+CMD_FLASH_INFO, CMD_FLASH_TEST, CMD_REC_START, CMD_REC_STOP, CMD_FLASH_DUMP = 0x43, 0x44, 0x45, 0x46, 0x47
+FLASH_HDR = struct.Struct("<IBBH")   # page, sr3, flags, len (+ data)
+CMD_STATUS = 0x48                    # firmware v1
+CMD_FIELD_TEST = 0x4A                # payload <II setup_s, rec_s
+CMD_FLASH_ERASE, CMD_FLASH_ERASE_KEY = 0x49, 0x53415245   # payload <II key, end_block
