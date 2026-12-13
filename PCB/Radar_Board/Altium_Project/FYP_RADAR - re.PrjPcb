@@ -326,7 +326,7 @@ GenerateClassCluster=0
 DocumentUniqueId=
 
 [Document17]
-DocumentPath=D:\Chrome downloads\LIB_SFH_2770_A01\SFH_2770_A01\Altium\SFH_2770_A01.SchLib
+DocumentPath=..\..\Library Documents\Radar_Board\PCB library Documents\BMI270.PcbLib
 AnnotationEnabled=1
 AnnotateStartValue=1
 AnnotationIndexControlEnabled=0
@@ -340,10 +340,10 @@ ClassGenCCAutoRoomEnabled=0
 ClassGenNCAutoScope=None
 DItemRevisionGUID=
 GenerateClassCluster=0
-DocumentUniqueId=BQTYLURB
+DocumentUniqueId=
 
 [Document18]
-DocumentPath=D:\Chrome downloads\LIB_SFH_2770_A01\SFH_2770_A01\Altium\SFH2770A01.PcbLib
+DocumentPath=..\..\Library Documents\Radar_Board\Schematic library Documents\BMI270.SchLib
 AnnotationEnabled=1
 AnnotateStartValue=1
 AnnotationIndexControlEnabled=0
@@ -360,74 +360,6 @@ GenerateClassCluster=0
 DocumentUniqueId=
 
 [Document19]
-DocumentPath=D:\Chrome downloads\ul_MAX86174AENE-T\Altium\MAX86174AENE-T\MAX86174AENE&plus_T.PcbLib
-AnnotationEnabled=1
-AnnotateStartValue=1
-AnnotationIndexControlEnabled=0
-AnnotateSuffix=
-AnnotateScope=All
-AnnotateOrder=-1
-DoLibraryUpdate=1
-DoDatabaseUpdate=1
-ClassGenCCAutoEnabled=1
-ClassGenCCAutoRoomEnabled=0
-ClassGenNCAutoScope=None
-DItemRevisionGUID=
-GenerateClassCluster=0
-DocumentUniqueId=
-
-[Document20]
-DocumentPath=D:\Chrome downloads\ul_MAX86174AENE-T\Altium\MAX86174AENE-T\MAX86174AENE&plus_T.SchLib
-AnnotationEnabled=1
-AnnotateStartValue=1
-AnnotationIndexControlEnabled=0
-AnnotateSuffix=
-AnnotateScope=All
-AnnotateOrder=-1
-DoLibraryUpdate=1
-DoDatabaseUpdate=1
-ClassGenCCAutoEnabled=1
-ClassGenCCAutoRoomEnabled=0
-ClassGenNCAutoScope=None
-DItemRevisionGUID=
-GenerateClassCluster=0
-DocumentUniqueId=LRLAWKXF
-
-[Document21]
-DocumentPath=D:\Chrome downloads\ul_BMI270\Altium\BMI270\BMI270.PcbLib
-AnnotationEnabled=1
-AnnotateStartValue=1
-AnnotationIndexControlEnabled=0
-AnnotateSuffix=
-AnnotateScope=All
-AnnotateOrder=-1
-DoLibraryUpdate=1
-DoDatabaseUpdate=1
-ClassGenCCAutoEnabled=1
-ClassGenCCAutoRoomEnabled=0
-ClassGenNCAutoScope=None
-DItemRevisionGUID=
-GenerateClassCluster=0
-DocumentUniqueId=
-
-[Document22]
-DocumentPath=D:\Chrome downloads\ul_BMI270\Altium\BMI270\BMI270.SchLib
-AnnotationEnabled=1
-AnnotateStartValue=1
-AnnotationIndexControlEnabled=0
-AnnotateSuffix=
-AnnotateScope=All
-AnnotateOrder=-1
-DoLibraryUpdate=1
-DoDatabaseUpdate=1
-ClassGenCCAutoEnabled=1
-ClassGenCCAutoRoomEnabled=0
-ClassGenNCAutoScope=None
-DItemRevisionGUID=
-GenerateClassCluster=0
-DocumentUniqueId=
-
-[Document23]
 DocumentPath=PCB_FYP_R1.PcbDoc
 AnnotationEnabled=1
 AnnotateStartValue=1
@@ -444,8 +376,8 @@ DItemRevisionGUID=
 GenerateClassCluster=0
 DocumentUniqueId=TRKKDXCI
 
-[Document24]
-DocumentPath=Test_Point.SchLib
+[Document20]
+DocumentPath=..\..\Library Documents\Radar_Board\Schematic library Documents\Test_Point.SchLib
 AnnotationEnabled=1
 AnnotateStartValue=1
 AnnotationIndexControlEnabled=0
@@ -461,8 +393,8 @@ DItemRevisionGUID=
 GenerateClassCluster=0
 DocumentUniqueId=MHDPIZPX
 
-[Document25]
-DocumentPath=Test_point.PcbLib
+[Document21]
+DocumentPath=..\..\Library Documents\Radar_Board\PCB library Documents\Test_point.PcbLib
 AnnotationEnabled=1
 AnnotateStartValue=1
 AnnotationIndexControlEnabled=0
@@ -478,7 +410,7 @@ DItemRevisionGUID=
 GenerateClassCluster=0
 DocumentUniqueId=YOXYWANW
 
-[Document26]
+[Document22]
 DocumentPath=FYP_RADAR - re.OutJob
 AnnotationEnabled=1
 AnnotateStartValue=1
