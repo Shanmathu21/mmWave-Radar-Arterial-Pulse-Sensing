@@ -36,6 +36,12 @@ Planned reference devices include a Polar H10 chest strap for heart rate and an 
 
 This repository brings together project documentation, hardware designs, enclosure models, firmware, and signal processing work as development progresses.
 
+## Wrist Enclosure
+
+The current 3D-printed enclosure is [v11](Enclosures/Wrist_Enclosure_v11/). It stacks the radar PCB above the PPG PCB, with the BGT60TR13C about 3 mm from the skin and the PPG LED flush with it. The folder has STEP and print-ready STL files, the bill of materials, assembly steps, the design checks, and the parametric generator.
+
+![Exploded view of the wrist enclosure](Enclosures/Wrist_Enclosure_v11/Images/exploded_view.png)
+
 ## Project Status
 
 The project is under development. Prototype design, radar data analysis, adaptive processing, and experimental validation are ongoing areas of work. Performance improvements and physiological estimates remain research goals to be evaluated.
