@@ -148,6 +148,14 @@ static void handle(uint8_t type, const uint8_t *p, uint32_t len)
         app_session_start(1, t[0], t[1], t[2]);
         break;
     }
+    case CMD_STREAM: {
+        uint32_t on = 1;
+        if (len >= 4) memcpy(&on, p, 4);
+        log_printf("CMD stream %s", on ? "start" : "stop");
+        if (on) app_stream_start();
+        else app_stream_stop("command");
+        break;
+    }
     case CMD_TAP:
         log_printf("CMD tap (virtual)");
         app_session_virtual_tap();

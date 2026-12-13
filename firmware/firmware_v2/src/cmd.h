@@ -18,6 +18,8 @@ enum {
     CMD_SESSION    = 0x4A,   /* v2: battery recording now (bench test; ends in PC mode); payload [u32 pre_s, rec_s, post_s] */
     CMD_TAP        = 0x4B,   /* v2: virtual tap gesture while a session waits for taps (logged as virtual) */
     CMD_FLASH_ERASE = 0x49,  /* payload u32 key "ERAS", u32 end_block from the verified dump: erase blocks [0,end) */
+    CMD_STREAM     = 0x4C,   /* v2.3: live radar stream to the PC, nothing to the flash; payload [u32 1 = start (default),
+                                0 = stop]. Also stops on CMD_REC_STOP and when the PC closes the port */
 };
 #define CMD_BOOTLOADER_KEY 0x21554644u   /* "DFU!" little-endian */
 #define CMD_FLASH_ERASE_KEY 0x53415245u  /* "ERAS" little-endian */

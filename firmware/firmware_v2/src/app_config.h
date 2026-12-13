@@ -104,6 +104,8 @@
 #define APP_RADAR_CHIRPS         4u             /* chirps per frame (was 1, then 4, then 3; 8 in the GUI reference) */
 #define APP_RADAR_RX_MASK        0x7u           /* bit0 RX1, bit1 RX2, bit2 RX3 */
 #define APP_RADAR_TX_POWER       10u            /* 0..31 */
+#define APP_STREAM_CHIRPS        1u             /* live USB stream (CMD_STREAM): chirps sent per frame. All 4 would be
+                                                   ~0.93 MB/s, too close to full-speed USB; 1 is ~240 kB/s */
 #define APP_RADAR_IF_GAIN_DB     18u
 #define APP_RADAR_HP_CUTOFF_HZ   20000u
 

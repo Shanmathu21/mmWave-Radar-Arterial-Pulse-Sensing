@@ -63,6 +63,7 @@ _Static_assert(sizeof ROUND_NAME / sizeof ROUND_NAME[0] == APP_SESSION_ROUNDS, "
 /* sensors of the current recording (PC recording or session round) */
 static struct {
     int active, radar_on, ppg_on, imu_on;
+    int stream;                       /* live radar stream to the PC (CMD_STREAM): nothing goes to the flash */
     uint32_t t0_ms, dur_ms, est_bps;
 } A;
 
@@ -134,13 +135,14 @@ static uint32_t estimate_bps(int radar, int ppg, int imu)
 }
 static uint32_t estimate_bps_all(void) { return estimate_bps(APP_RADAR_ENABLE, APP_PPG_ENABLE, APP_IMU_ENABLE); }
 
-int app_recording(void) { return A.active || SS.st != S_OFF; }
+int app_recording(void) { return A.active || A.stream || SS.st != S_OFF; }
 
 /* ======================= PC-mode recording (unchanged from v1) ======================= */
 
 int app_rec_start(uint32_t seconds, uint32_t sensors)
 {
     if (SS.st != S_OFF || A.active || flashlog_recording()) { log_printf("REC refused: already recording"); return -1; }
+    if (A.stream) { log_printf("REC refused: live stream running (stop it first)"); return -1; }
     if (sensors == 0u)
         sensors = (APP_RADAR_ENABLE ? REC_RADAR : 0u) | (APP_PPG_ENABLE ? REC_PPG : 0u) | (APP_IMU_ENABLE ? REC_IMU : 0u);
     const int want_radar = (sensors & REC_RADAR) != 0, want_ppg = (sensors & REC_PPG) != 0,
@@ -207,12 +209,49 @@ static void session_close(const char *reason);
 
 void app_rec_stop(const char *reason)
 {
+    if (A.stream) { app_stream_stop(reason); return; }
     if (SS.st != S_OFF && SS.st != S_CLOSING && SS.st != S_ERROR) { session_close(reason); return; }
     if (!A.active) return;
     log_printf("REC stopping (%s) after %lu ms", reason, (unsigned long)(HAL_GetTick() - A.t0_ms));
     sensors_off();                                         /* their "stopped" lines are still recorded */
     A.active = 0;
     flashlog_rec_stop();                                   /* flush; "REC stopped" follows when done */
+}
+
+/* ======================= live radar stream to the PC (placement tool) ======================= */
+
+/* Radar only, every frame straight to USB (transport ring), nothing to the flash. Only APP_STREAM_CHIRPS chirps of
+   each frame are sent so the stream fits full-speed USB (1 of 4 chirps: ~240 kB/s). Runs until CMD_STREAM 0,
+   CMD_REC_STOP or the PC closing the port (main.c), so the radar never stays on unattended. */
+int app_stream_start(void)
+{
+    if (SS.st != S_OFF || A.active || A.stream || flashlog_recording()) {
+        log_printf("STREAM refused: busy (recording, session or stream running)");
+        return -1;
+    }
+    g_radar.send_chirps = APP_STREAM_CHIRPS;
+    A.radar_on = radar_start(&APP_RADAR) == 0;
+    if (!A.radar_on) {
+        radar_stop();
+        g_radar.send_chirps = 0;
+        log_printf("STREAM radar failed to start");
+        return -2;
+    }
+    A.stream = 1;
+    A.t0_ms = HAL_GetTick();
+    log_printf("STREAM started: radar only, %u of %u chirp(s) per frame to USB, nothing written to the flash",
+               (unsigned)APP_STREAM_CHIRPS, (unsigned)APP_RADAR.num_chirps_per_frame);
+    return 0;
+}
+
+void app_stream_stop(const char *reason)
+{
+    if (!A.stream) return;
+    sensors_off();
+    A.stream = 0;
+    log_printf("STREAM stopped (%s) after %lu ms, frames sent %lu, USB drops %lu", reason,
+               (unsigned long)(HAL_GetTick() - A.t0_ms), (unsigned long)g_radar.frames_sent,
+               (unsigned long)g_tx_dropped[PKT_RADAR]);
 }
 
 /* ======================= status light (green PPG LED) ======================= */
@@ -321,7 +360,7 @@ static void session_fail(int err, const char *what)
 
 int app_session_start(int from_pc, uint32_t pre_s, uint32_t rec_s, uint32_t post_s)
 {
-    if (SS.st != S_OFF || A.active || flashlog_recording()) { log_printf("SESSION refused: busy"); return -1; }
+    if (SS.st != S_OFF || A.active || A.stream || flashlog_recording()) { log_printf("SESSION refused: busy"); return -1; }
     SS.from_pc = from_pc;
     SS.timed = APP_FIELD_MODE != 1;                         /* bench command with field mode 0 -> timed too */
     SS.pre_s = rec_s ? pre_s : APP_TIMED_PRE_S;             /* bench override (rec_s > 0), else app_config.h */
@@ -521,7 +560,7 @@ void app_poll(void)
 
 void app_status(void)
 {
-    const char *st = A.active ? "recording" : flashlog_recording() ? "flushing" : "idle";
+    const char *st = A.active ? "recording" : A.stream ? "streaming" : flashlog_recording() ? "flushing" : "idle";
     log_printf("STATUS mode=%s session=%s k=%lu rounds_done=%lu in_state_ms=%lu vdda_mv=%d", SS.pc_mode ? "pc" : "battery",
                S_NAME[SS.st], (unsigned long)SS.k, (unsigned long)SS.rounds_done,
                (unsigned long)(HAL_GetTick() - SS.t_state_ms), vmon_read_mv());
@@ -542,6 +581,7 @@ void app_info(void)
 void app_shutdown(void)
 {
     if (SS.st != S_OFF) session_close("shutdown");
+    if (A.stream) app_stream_stop("shutdown");
     if (A.active) app_rec_stop("shutdown");
     else flashlog_rec_stop();
     radar_stop();

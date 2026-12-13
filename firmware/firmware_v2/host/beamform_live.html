@@ -84,7 +84,8 @@ ol { margin:6px 0; padding-left:22px; } li { margin:3px 0; }
     <button id="m-wrist" class="on" type="button">Wrist</button><button id="m-refl" type="button">Reflector calibration</button>
   </div>
   <span class="only-wrist"><input id="label" placeholder="label, e.g. P3 radial" maxlength="40" aria-label="Mark label">
-    <button id="b-mark" class="primary" type="button">Mark<kbd>M</kbd></button>
+    <button id="b-mark" class="primary" type="button">Save position<kbd>M</kbd></button>
+    <button id="b-pause" type="button" aria-pressed="false">Pause<kbd>P</kbd></button>
     <button id="b-reset" type="button">Restart window<kbd>R</kbd></button></span>
   <span><input id="rec-s" type="number" value="60" min="1" max="600" step="1" aria-label="Record seconds">s
     <input id="rec-name" placeholder="name, e.g. evk_best" maxlength="40" aria-label="Recording name">
@@ -100,10 +101,29 @@ ol { margin:6px 0; padding-left:22px; } li { margin:3px 0; }
         pair B (RX2–RX3). Grey dots show the last 30 s, and open circles are your marks. The shaded disc is the paper's ±10° rule,
         which only means something after the reflector calibration. At the wrist (about 3 mm) the bin-1 angle is
         distorted by the chip's real-valued IF. Use it to compare positions.</div></div>
+    <div>
     <div class="card"><h3>Pulse waveform of the beam, last 8 s</h3><div id="c-disp"></div><div class="readout" id="disp-r"></div>
       <div class="cap">Band-pass 0.75–5 Hz, then projected onto the main I/Q axis, in ADC units (LSB); no circle fit, so no µm.
         A clean, regular beat-to-beat shape means a good position. The heart rate is rough over a short window.</div></div>
+    <div class="card"><h3>Basic processing: phase per RX, <span id="basic-bin">bin ?</span>, last 8 s</h3><div id="q-hero"></div><div id="c-basic"></div>
+      <div class="readout" id="basic-r"></div>
+      <div class="cap">Our offline pipeline on the live window: Hann window and FFT per chirp, chirps averaged, phase of one
+        range bin per RX, unwrapped, then <span id="basic-f">Butterworth band-pass</span>, in radians. The newest ~0.5 s
+        can still change: a zero-phase filter needs data on both sides. Beat regularity = how well the waveform repeats
+        one beat later (autocorrelation peak at 45–180 bpm, 1 = identical beats). ✓ clean needs regularity ≥ 0.5 on the
+        whole window and on each half, the same heart rate in both halves (±6 bpm), and no 1-s swing over 3× the others.
+        Walking also repeats, so judge positions sitting still. With the H10 (<code>--h10</code>) the radar heart rate
+        must also agree with the H10's over the same 12 s (±5 bpm); that rejects repeating movement.</div></div>
+    <div class="card" id="h10-card" hidden><h3>Polar H10 ECG, last 8 s</h3><div id="c-ecg"></div><div class="readout" id="ecg-r"></div>
+      <div class="cap">Chest ECG on the same time axis as the radar charts above, placed by the PC clock (Bluetooth
+        delivery, about ±0.1 s), so compare beat rhythm, not exact timing. The radar pulse arrives at the wrist after the
+        R-peak (pulse transit time).</div></div>
+    </div>
   </div>
+  <div class="card"><h3>Saved positions (★ = best so far)</h3><table class="tbl" id="t-marks"></table><div class="cap" id="marks-cap"></div></div>
+  <div class="card" id="hr-card" hidden><h3>Heart rate: radar vs Polar H10, last 2 minutes</h3><div id="c-hr"></div>
+    <div class="cap">Each point is a 12-s window: radar = our phase pipeline (best RX), H10 = mean of its R-R intervals over
+      the same 12 s. Filled dots: clean readings. Vertical lines are saved positions.</div></div>
   <div class="card"><h3>Pulse direction, last 2 minutes</h3><div id="c-dir"></div>
     <div class="cap">Angle on each pair from each <span class="win">12</span>-s window; vertical lines are marks. A flat line means a
       steady direction; a jump after you move the kit shows the move changed where the pulse comes from. Gaps are windows
@@ -125,7 +145,6 @@ ol { margin:6px 0; padding-left:22px; } li { margin:3px 0; }
       <div class="cap">SNR in dB. "beam cv" is the cross-validated max-SNR beam. Pulse angles are in degrees with their coherence (1 = one clear
         direction). Raw is the paper's method on all samples, where the static return dominates.</div></div>
   </div>
-  <div class="card"><h3>Marked positions</h3><table class="tbl" id="t-marks"></table><div class="cap" id="marks-cap"></div></div>
   <div class="card"><h3>Diagnostics</h3><table class="kv" id="t-diag"></table></div>
   </details>
 </section>
@@ -478,6 +497,8 @@ ol { margin:6px 0; padding-left:22px; } li { margin:3px 0; }
       ['window ' + fmt(S.have_s, 1) + ' of ' + fmt(S.window_s, 0) + ' s', ''],
       [S.gaps + (S.gaps === 1 ? ' gap' : ' gaps'), S.gap_msgs.length ? '(' + S.gap_msgs[S.gap_msgs.length - 1] + ')' : ''],
       [S.calibration ? 'calibrated' : 'not calibrated', S.calibration ? '(' + S.calibration + ')' : '(angles include the RX phase offsets)']];
+    if (S.h10) items.push([S.h10.connected ? '♥ H10 ' + (ok(S.h10.hr_12s) ? fmt(S.h10.hr_12s, 0) + ' bpm' : 'connected')
+                                         : '○ H10 not connected', S.h10.connected ? '' : '(' + S.h10.status + ')']);
     if (S.recording) items.push(['● recording ' + S.recording.name, fmt(S.recording.got_s, 1) + ' of ' + fmt(S.recording.n_s, 0) + ' s']);
     for (const [b, t] of items) {
       const sp = document.createElement('span'), bb = document.createElement('b');
@@ -516,6 +537,31 @@ ol { margin:6px 0; padding-left:22px; } li { margin:3px 0; }
       empty: 'no readings yet', aria: 'pulse direction over the last 2 minutes'});
   }
 
+  function h10Charts(S, R) {
+    const on = !!S.h10;
+    $('h10-card').hidden = !on;
+    $('hr-card').hidden = !on;
+    if (!on) return;
+    const E = R && R.ecg;
+    if (E) {
+      lineChart('c-ecg', {x: E.t, series: [{name: 'H10 ECG', y: E.uv, color: 'var(--text-secondary)'}], xmin: -8, xmax: 0,
+        xlabel: 'seconds ago', ylabel: 'ECG (µV)', yunit: ' µV', yd: 0, signed: true, xname: x => fmt(x, 2) + ' s',
+        height: 180, aria: 'Polar H10 ECG, last 8 seconds'});
+    } else {
+      wait($('c-ecg'), S.h10.connected ? (S.h10.ecg_on ? 'waiting for ECG' : 'ECG off (heart rate only)') : S.h10.status);
+    }
+    $('ecg-r').textContent = 'H10: ' + (S.h10.connected ? 'connected' : 'not connected') + ' · heart rate ' +
+      fmt(S.h10.hr_12s, 0) + ' bpm over 12 s (strap shows ' + fmt(S.h10.hr_strap, 0) + ')';
+    const h = S.history || [];
+    const vl = (S.marks || []).map(mk => ({x: mk.t - S.t_now, label: String(mk.n)}));
+    lineChart('c-hr', {x: h.map(p => p.t), series: [
+        {name: 'radar (phase)', y: h.map(p => ok(p.hr) ? p.hr : null), color: C[3]},
+        {name: 'Polar H10', y: h.map(p => ok(p.h10) ? p.h10 : null), color: 'var(--text-secondary)'}],
+      xmin: -120, xmax: 0, xlabel: 'seconds ago', ylabel: 'heart rate (bpm)', yunit: ' bpm', yd: 0,
+      xname: (x, i) => h[i].clock + ' (' + fmt(x, 0) + ' s)' + (h[i].clean ? ' · clean' : ''), vlines: vl, height: 170,
+      empty: 'no readings yet', aria: 'heart rate, radar vs Polar H10, last 2 minutes'});
+  }
+
   function dirHero(s) {
     const host = $('dir-hero');
     host.replaceChildren();
@@ -543,11 +589,12 @@ ol { margin:6px 0; padding-left:22px; } li { margin:3px 0; }
     const R = S.result;
     histChart(S);
     dirChart(S);
+    h10Charts(S, R && !R.collecting ? R : null);
     target('target', S);
     dirHero(R && !R.collecting ? R.summary : null);
     const marks = S.marks || [];
     let bestMark = null;
-    for (const mk of marks) if (ok(mk.beam_cv_db) && (!bestMark || mk.beam_cv_db > bestMark.beam_cv_db)) bestMark = mk;
+    for (const mk of marks) if (S.best_mark && mk.n === S.best_mark.n) bestMark = mk;   // server ranks (rank_best)
     renderMarks(marks, bestMark);
     const sc = $('score');
     sc.replaceChildren();
@@ -566,6 +613,8 @@ ol { margin:6px 0; padding-left:22px; } li { margin:3px 0; }
       wait($('bars'), '');
       $('angles').textContent = '';
       wait($('c-disp'), 'waiting for data');
+      wait($('c-basic'), 'waiting for data');
+      $('q-hero').replaceChildren();
       $('disp-r').textContent = '';
       wait($('c-prof'), 'waiting for data');
       $('t-scan').replaceChildren();
@@ -611,6 +660,29 @@ ol { margin:6px 0; padding-left:22px; } li { margin:3px 0; }
     lineChart('c-disp', {x: R.wave.t, series: [{name: 'beam', y: R.wave.lsb, color: C[3]}], xlabel: 'seconds ago',
       ylabel: 'beam signal (LSB)', yunit: ' LSB', yd: 2, signed: true, xname: x => fmt(x, 2) + ' s', height: 300,
       aria: 'pulse waveform of the beam'});
+    const B = R.basic;
+    if (B) {
+      $('basic-bin').textContent = 'bin ' + B.bin + (B.fixed ? ' (fixed)' : ' (best bin)');
+      $('basic-f').textContent = B.filter;
+      lineChart('c-basic', {x: B.t, series: B.rx.map((nm, i) => ({name: nm, y: B.rad[i], color: C[RX.indexOf(nm)]})),
+        xlabel: 'seconds ago', ylabel: 'phase (rad)', yunit: ' rad', yd: 3, signed: true, xname: x => fmt(x, 2) + ' s',
+        height: 220, aria: 'basic processing: band-passed phase per RX'});
+      $('basic-r').textContent = B.rx.map((nm, i) => nm + ': regularity ' + fmt(B.quality[i].reg, 2) + ', HR ' +
+        fmt(B.quality[i].hr_bpm, 0) + ', ' + fmt(B.p2p_rad[i], 3) + ' rad p2p').join(' · ');
+      const q = B.quality[B.best], qh = $('q-hero');
+      qh.replaceChildren();
+      const h = document.createElement('div'); h.className = 'hero';
+      const n = document.createElement('span'); n.className = 'num'; n.textContent = fmt(q.reg, 2);
+      const u = document.createElement('span'); u.className = 'unit'; u.textContent = 'beat regularity';
+      const sd = document.createElement('span'); sd.className = 'side';
+      const h10 = S.h10;
+      const ref = !h10 ? '' : ok(B.h10_hr)
+        ? ' · H10 ' + fmt(B.h10_hr, 0) + ' bpm (' + (q.h10_match ? '✓ ' : '✗ ') + fmt(q.h10_diff, 0, true) + ')'
+        : ' · H10: ' + (h10.connected ? 'waiting for beats' : h10.status) + ' (not used)';
+      sd.textContent = (q.clean ? '✓ clean pulse' : '✗ not clean: ' + q.why) + ' · radar HR ' + fmt(q.hr_bpm, 0) + ' bpm (' +
+        fmt(q.hr_halves[0], 0) + ' / ' + fmt(q.hr_halves[1], 0) + ' in the halves)' + ref + ' · ' + B.rx[B.best];
+      h.append(n, u, sd); qh.append(h);
+    }
     $('disp-r').textContent = (weak ? '⚠ weak or no pulse · ' : '') + 'HR ' + fmt(s.hr_bpm, 0) + ' bpm (peak ' + fmt(s.hr_peak_db, 1, true) + ' dB over the band) · ' +
       fmt(s.p2p_lsb, 2) + ' LSB peak-to-peak · ' + fmt(100 * s.axis_frac, 0) + ' % of the pulse-band power on one I/Q axis';
     const pr = R.profile;
@@ -633,15 +705,19 @@ ol { margin:6px 0; padding-left:22px; } li { margin:3px 0; }
     const t = $('t-marks');
     t.dataset.left = '1';
     t.replaceChildren();
-    row(t, ['#', 'label', 'time', 'score dB', 'best RX', 'RX dB', 'bin', 'pulse A°', 'pulse B°', 'coh A', 'coh B', 'HR bpm', 'p2p LSB'], true);
+    row(t, ['#', 'label', 'time', 'beat regularity', 'clean', 'HR bpm', 'H10 bpm', 'RX', 'bin', 'phase p2p rad', 'beam score dB',
+      'pulse A°', 'pulse B°', 'beam HR'], true);
     for (const mk of marks) {
-      row(t, [(mk === best ? '★ ' : '') + mk.n, mk.label, mk.clock, fmt(mk.beam_cv_db, 1), mk.best_rx, fmt(mk.best_rx_db, 1),
-        String(mk.best_bin), fmt(mk.pulse_A_deg, 1, true), fmt(mk.pulse_B_deg, 1, true), fmt(mk.coh_A, 2), fmt(mk.coh_B, 2),
-        fmt(mk.hr_bpm, 0), fmt(mk.p2p_lsb, 2)], false, mk === best ? 'best' : '');
+      row(t, [(mk === best ? '★ ' : '') + mk.n, mk.label, mk.clock, fmt(mk.q_reg, 2), mk.q_clean ? '✓ yes' : '✗ no',
+        fmt(mk.q_hr_bpm, 0), fmt(mk.h10_hr_bpm, 0), mk.q_rx || '–', String(mk.q_bin ?? '–'), fmt(mk.q_p2p_rad, 4), fmt(mk.beam_cv_db, 1),
+        fmt(mk.pulse_A_deg, 1, true), fmt(mk.pulse_B_deg, 1, true), fmt(mk.hr_bpm, 0)], false, mk === best ? 'best' : '');
     }
-    $('marks-cap').textContent = marks.length
-      ? 'Best: ★ ' + best.label + ' (' + fmt(best.beam_cv_db, 1) + ' dB). Saved as you go in captures/beamform_live/ (CSV and JSON).'
-      : 'No marks yet. At each position press R, wait until the window is full, then press M.';
+    $('marks-cap').textContent = !marks.length
+      ? 'No positions saved yet. At each position press R, hold still until the window is full and shows ✓ clean, then press M.'
+      : (best ? 'Best: ★ ' + best.label + ' (beat regularity ' + fmt(best.q_reg, 2) + ', HR ' + fmt(best.q_hr_bpm, 0) + ').'
+              : 'No clean position yet, so none is ranked: save again when the pulse card shows ✓ clean.')
+        + ' Ranked by beat regularity of our phase pipeline, among clean readings only. The beam score is shown but not used:'
+        + ' it rewarded movement. Saved as you go in captures/beamform_live/ (CSV and JSON).';
   }
 
   function renderDiag(S, R) {
@@ -712,9 +788,17 @@ ol { margin:6px 0; padding-left:22px; } li { margin:3px 0; }
   }
 
   // ---------------------------------------------------------------------------------------- polling and commands
-  let busy = false, failed = 0;
+  let busy = false, failed = 0, paused = false;
+  function setPause(on) {
+    paused = on;
+    const b = $('b-pause');
+    b.className = on ? 'primary' : '';
+    b.setAttribute('aria-pressed', on ? 'true' : 'false');
+    b.firstChild.textContent = on ? 'Paused: resume' : 'Pause';
+    say(on ? 'display paused: the radar keeps running; Save position still uses the newest reading' : 'live again');
+  }
   async function poll() {
-    if (busy) return;
+    if (busy || paused) return;
     busy = true;
     try {
       const r = await fetch('/state', {cache: 'no-store'});
@@ -752,6 +836,7 @@ ol { margin:6px 0; padding-left:22px; } li { margin:3px 0; }
     }
   });
   $('b-reset').addEventListener('click', () => cmd('/reset'));
+  $('b-pause').addEventListener('click', () => setPause(!paused));
   $('b-rec').addEventListener('click', () => cmd('/record', {seconds: +$('rec-s').value, name: $('rec-name').value}));
   $('b-cal').addEventListener('click', () => {
     if (confirm('Save as the 0° calibration?\nThe plate must be straight in front of the radar, and everything still.')) cmd('/savecal');
@@ -765,6 +850,7 @@ ol { margin:6px 0; padding-left:22px; } li { margin:3px 0; }
     if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
     if (ev.key === 'm' || ev.key === 'M') { ev.preventDefault(); $('b-mark').click(); }
     else if (ev.key === 'r' || ev.key === 'R') { ev.preventDefault(); $('b-reset').click(); }
+    else if (ev.key === 'p' || ev.key === 'P') { ev.preventDefault(); $('b-pause').click(); }
   });
   const theme = new URLSearchParams(location.search).get('theme');     // ?theme=light or ?theme=dark
   if (theme === 'light' || theme === 'dark') document.documentElement.setAttribute('data-theme', theme);

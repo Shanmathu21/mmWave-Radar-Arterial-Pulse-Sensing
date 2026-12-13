@@ -23,6 +23,7 @@ Recordings are saved in our capture format under captures/, so beamform_test.py 
 Usage (from firmware_v2):
   python host/beamform_live.py                    eval kit with our board's radar settings (--preset board)
   python host/beamform_live.py --preset gui       eval kit with the Radar Fusion GUI settings (IF 23 dB, high-pass 80 kHz)
+  python host/beamform_live.py --stream           our PCB live over USB (firmware_v2 2.3.0+), nothing written to its flash
   python host/beamform_live.py --check            eval kit: SDK, board and frame-rate check, no page
   python host/beamform_live.py --find-sdk         show where the Radar SDK wheel is, after the Radar Development Kit install
   python host/beamform_live.py --replay CAPTURE   replay a capture in real time
@@ -467,6 +468,7 @@ class BoardLoopSource:
         import capture_lib
         import bgt60_config as bc
         port, _ = self.fp.find_port()
+        self.port = port
         if not port:
             raise SystemExit("board not found (USB 0483:5740): is firmware_v2 running and USB-C connected?")
         self.s, self.p = self.fp.open_port(port), self.fp.Parser()
@@ -595,7 +597,212 @@ class BoardLoopSource:
                 pass
 
 
+class BoardStreamSource(BoardLoopSource):
+    """Our PCB live (firmware_v2 2.3.0+, CMD_STREAM): radar frames go straight over USB to the PC, nothing is written
+    to the board's flash. The firmware sends 1 of the 4 chirps of each frame (APP_STREAM_CHIRPS) so the stream fits
+    full-speed USB; the radar itself runs the normal recording settings. The firmware stops the stream (radar off)
+    on CMD_STREAM 0, on 'stop', or when this program closes the port."""
+    kind = "board-stream"
+    CMD_STREAM = 0x4C
+
+    def __init__(self):
+        super().__init__(seconds=0)
+        self.streaming = False
+
+    def open(self):
+        info = super().open()
+        v = re.search(r"(\d+)\.(\d+)\.(\d+)", self.version)
+        if v is None or tuple(int(x) for x in v.groups()) < (2, 3, 0):
+            raise SystemExit(f"{self.version}: the live stream needs firmware_v2 2.3.0 or newer (flash build/fw_v2.bin)")
+        self.chirps_chip = info["chirps"]
+        info["chirps"] = 1                                       # frames arrive with 1 chirp
+        info["shape"]["num_chirps_per_frame"] = 1
+        info["desc"] = (f"our board ({self.port}, {self.version.replace('INFO ', '')}), "
+                        f"live over USB: 1 of {self.chirps_chip} chirps per frame, nothing written to the flash")
+        info["meta"] = {"source": "firmware_v2 live USB stream (CMD_STREAM), 1 chirp per frame",
+                        "firmware": self.version, "chip_chirps_per_frame": self.chirps_chip}
+        return info
+
+    def run(self, push, gap, stop):
+        fp = self.fp
+        lines = self._logs(self.CMD_STREAM, ("STREAM started", "STREAM refused", "STREAM radar failed",
+                                             "CMD unknown"), 5, struct.pack("<I", 1))
+        last = lines[-1] if lines else "no answer"
+        if not last.startswith("STREAM started"):
+            raise SystemExit(f"board did not start the stream: {last}")
+        self.streaming = True
+        print("   " + last, flush=True)
+        prev, t_last = None, time.time()
+        while not stop.is_set():
+            batch = []
+            for typ, seq, ts, pl in self.p.feed(self.s.read(1 << 16)):
+                if typ == 3:
+                    h, _, raw = fp.parse_radar(pl)
+                    if prev is not None and h["frame_idx"] != prev + 1:
+                        if batch:
+                            push(np.stack(batch))
+                            batch = []
+                        gap(f"board stream: {h['frame_idx'] - prev - 1} frame(s) lost")
+                    prev = h["frame_idx"]
+                    batch.append(fp.deinterleave(raw, h["n_samples"], h["n_chirps"], bin(h["rx_mask"]).count("1")))
+                elif typ == 2:
+                    line = pl.decode(errors="replace")
+                    if line.startswith(("STREAM", "RADAR stopped", "REC", "APP")):
+                        print("   board: " + line, flush=True)
+                    if line.startswith("STREAM stopped"):
+                        self.streaming = False
+                        raise SystemExit(f"board stopped the stream: {line}")
+            if batch:
+                push(np.stack(batch).astype(np.uint16))
+                t_last = time.time()
+            elif time.time() - t_last > 3.0:
+                raise SystemExit("no radar frames from the board for 3 s")
+
+    def close(self):
+        if self.s is not None:
+            try:
+                self.s.write(self.fp.make_cmd(self.CMD_STREAM, struct.pack("<I", 0)))
+                time.sleep(0.2)
+                self.s.close()
+            except Exception:  # noqa: BLE001
+                pass
+
+
 # ----------------------------------------------------------------------------------------------- live engine
+
+H10_TOL = 5.0                   # bpm: radar and H10 heart rate agree within this (same 12-s window)
+
+
+class H10Live:
+    """Polar H10 heart rate and R-R intervals over Bluetooth in a background thread, as the reference for the placement
+    page (--h10). Uses the standard heart-rate service only: no pairing, unlike ECG/ACC (h10_logger.py). Reconnects
+    by itself; every R-R interval is appended to h10_rr_<session>.csv (PC time of arrival)."""
+
+    def __init__(self, name="Polar H10", address=None, csv_path=None, ecg=True):
+        self.name, self.address, self.csv_path, self.want_ecg = name, address, csv_path, ecg
+        self.lock = threading.Lock()
+        self.rr = collections.deque(maxlen=2000)            # (PC time of arrival, R-R ms)
+        self.ecg = collections.deque(maxlen=130 * 20)       # (PC time, uV), 130 Hz
+        self.ecg_on = False
+        self.offset = None                                  # PC time - H10 sensor time (s), fastest delivery
+        self.hr = None
+        self.connected = False
+        self.status = "starting"
+        self.stop_ev = threading.Event()
+
+    def start(self):
+        threading.Thread(target=self._thread, daemon=True).start()
+        return self
+
+    def _thread(self):
+        import asyncio
+        try:
+            asyncio.run(self._run())
+        except BaseException as e:  # noqa: BLE001 - shown on the page
+            self.status = f"H10 stopped: {type(e).__name__}: {e}"
+            self.connected = False
+
+    async def _run(self):
+        import asyncio
+        import h10_logger as hl
+        fh = None
+        if self.csv_path:
+            os.makedirs(os.path.dirname(self.csv_path), exist_ok=True)
+            fh = open(self.csv_path, "a", newline="\n")
+            fh.write("pc_time_s;hr_bpm;rr_ms\n")
+
+        ecg_file = None
+        if self.want_ecg and self.csv_path:
+            ecg_file = hl.StreamFile(self.csv_path.replace("h10_rr_", "h10_ecg_").replace(".csv", ".txt"),
+                                     "Phone timestamp;sensor timestamp [ns];ecg [uV]", hl.ECG_FS)
+
+        def on_pmd(_, d):
+            mtype, ts, samples = hl.parse_pmd(bytes(d))
+            if mtype != hl.ECG or not samples:
+                return
+            t_pc = time.time()
+            ts_s = ts / 1e9
+            with self.lock:
+                off = t_pc - ts_s
+                if self.offset is None or off < self.offset or abs(off - self.offset) > 2.0:
+                    self.offset = off                        # fastest delivery (a jump > 2 s = H10 clock reset)
+                n = len(samples)
+                for i, v in enumerate(samples):
+                    self.ecg.append((ts_s + self.offset - (n - 1 - i) / hl.ECG_FS, v))
+            if ecg_file:
+                ecg_file.write(hl.now_str(), ts, samples)
+
+        def on_hr(_, d):
+            hr, rr = hl.parse_hr(bytes(d))
+            t = time.time()
+            with self.lock:
+                self.hr = hr
+                for r in rr:
+                    self.rr.append((t, r))
+            if fh:
+                for r in rr or [None]:
+                    fh.write(f"{t:.3f};{hr};{'' if r is None else f'{r:.1f}'}\n")
+                fh.flush()
+
+        try:
+            while not self.stop_ev.is_set():
+                try:
+                    self.status = "looking for the H10 (wear it with wet electrodes; phone apps closed)"
+                    target = self.address or await hl.find(self.name, 15)
+                    async with hl.h10_connection(target, self.want_ecg, lambda _: None, 15) as cl:
+                        self.ecg_on = False
+                        if self.want_ecg:                    # same start sequence as h10_logger.run
+                            await asyncio.sleep(2)
+                            t_mtu = time.monotonic()
+                            while cl.mtu_size <= 23 and time.monotonic() - t_mtu < 5:
+                                await asyncio.sleep(0.1)
+                            cp = asyncio.Queue()
+                            await cl.start_notify(hl.PMD_CP, lambda _, d: cp.put_nowait(bytes(d)))
+                            await cl.start_notify(hl.PMD_DATA, on_pmd)
+                            await cl.write_gatt_char(hl.PMD_CP, hl.START[hl.ECG], response=True)
+                            r = await asyncio.wait_for(cp.get(), 10)
+                            self.ecg_on = not (len(r) >= 4 and r[0] == 0xF0 and r[3] != 0)
+                        await cl.start_notify(hl.HR_MEAS, on_hr)
+                        self.connected = True
+                        self.status = (f"connected ({getattr(target, 'name', None) or target})"
+                                       + ("" if self.ecg_on or not self.want_ecg else ", ECG refused: HR only"))
+                        print(f"   H10 {self.status}", flush=True)
+                        while not self.stop_ev.is_set() and cl.is_connected:
+                            await asyncio.sleep(0.5)
+                    self.connected = False
+                    self.status = "H10 link lost; reconnecting"
+                except (Exception, SystemExit) as e:  # noqa: BLE001 - retried
+                    self.connected = False
+                    self.status = f"H10 not connected ({str(e)[:120]}); retrying"
+                await asyncio.sleep(3)
+        finally:
+            if fh:
+                fh.close()
+            if ecg_file:
+                ecg_file.close()
+
+    def window_hr(self, seconds, now=None):
+        """Mean heart rate from the R-R intervals that arrived in the last `seconds` (None if fewer than 5)."""
+        now = time.time() if now is None else now
+        with self.lock:
+            rr = [r for t, r in self.rr if now - seconds <= t <= now and 250 <= r <= 2000]
+        return 60000.0 / float(np.mean(rr)) if len(rr) >= 5 else None
+
+    def ecg_segment(self, t_end, seconds):
+        """ECG of the `seconds` before t_end (PC time): (t relative to t_end, uV) or None."""
+        with self.lock:
+            pts = [(t - t_end, v) for t, v in self.ecg if t_end - seconds <= t <= t_end]
+        if len(pts) < 20:
+            return None
+        t, v = zip(*pts)
+        return {"t": list(t), "uv": list(v)}
+
+    def state(self):
+        hr_12s = self.window_hr(12.0)                     # takes the lock itself (not re-entrant)
+        with self.lock:
+            return {"connected": self.connected, "status": self.status, "hr_strap": self.hr, "hr_12s": hr_12s,
+                    "ecg_on": self.ecg_on}
+
 
 def ring_put(buf, total, data):
     """Write data at position `total` of the ring buffer buf (wraps)."""
@@ -614,9 +821,124 @@ def ring_last(buf, total, k):
     return buf[np.arange(total - k, total) % len(buf)]
 
 
-MARK_FIELDS = ("n", "label", "clock", "beam_cv_db", "best_rx", "best_rx_db", "best_bin", "best_range_cm",
+MARK_FIELDS = ("n", "label", "clock", "q_reg", "q_hr_bpm", "h10_hr_bpm", "h10_diff_bpm", "q_rx", "q_clean", "q_why",
+               "q_bin", "q_p2p_rad", "beam_cv_db", "best_rx", "best_rx_db", "best_bin", "best_range_cm",
                "pulse_A_deg", "pulse_B_deg", "coh_A", "coh_B", "raw_A_deg", "raw_B_deg", "hr_bpm", "p2p_lsb",
                "axis_frac", "window_s", "calibrated")
+
+
+def butter_bandpass_sos(order, lo, hi, fs):
+    """Digital Butterworth band-pass, the design of scipy.signal.butter(order, [lo, hi], 'bandpass', fs=fs, 'sos')
+    (scipy is not installed here): analog prototype, low-pass -> band-pass, bilinear transform with pre-warping.
+    Returns (order, 6) second-order sections [b0 b1 b2 1 a1 a2], unit gain at the centre frequency."""
+    k = np.arange(1, order + 1)
+    p = np.exp(1j * np.pi * (2 * k + order - 1) / (2 * order))         # analog low-pass prototype poles
+    w1, w2 = (2 * fs * np.tan(np.pi * f / fs) for f in (lo, hi))       # pre-warped band edges (rad/s)
+    bw, w0 = w2 - w1, math.sqrt(w1 * w2)
+    pb = p * bw / 2
+    sq = np.sqrt(pb ** 2 - w0 ** 2 + 0j)
+    pa = np.concatenate([pb + sq, pb - sq])                             # 2*order analog band-pass poles
+    pz = (2 * fs + pa) / (2 * fs - pa)                                  # bilinear transform
+    up = pz[pz.imag > 0]
+    if len(up) != order:
+        raise ValueError("band-pass poles are not in conjugate pairs (band too wide or too narrow?)")
+    sos = np.array([[1.0, 0.0, -1.0, 1.0, -2 * q.real, abs(q) ** 2] for q in up])   # zeros at z = +1 and -1
+    zc = np.exp(1j * 2 * math.atan(w0 / (2 * fs)))                       # centre frequency on the unit circle
+    h = np.prod([(s[0] + s[1] / zc + s[2] / zc ** 2) / (1 + s[4] / zc + s[5] / zc ** 2) for s in sos])
+    sos[0, :3] /= abs(h)
+    return sos
+
+
+def _sosfilt(sos, x, x0):
+    """Second-order sections along axis 0 of x (n, ch), transposed direct form II, starting in the steady state of
+    a constant input x0 (as scipy's sosfilt_zi * x[0]). Plain floats per channel: fast enough for 12 s at 200 Hz."""
+    x = np.asarray(x, dtype=float)
+    out = np.empty_like(x)
+    for c in range(x.shape[1]):
+        y = x[:, c].tolist()
+        g = float(x0[c])
+        for b0, b1, b2, _, a1, a2 in sos.tolist():
+            G = g * (b0 + b1 + b2) / (1 + a1 + a2)                     # steady-state output of this section
+            z2 = g * b2 - a2 * G
+            z1 = g * b1 - a1 * G + z2
+            for i, xi in enumerate(y):
+                yi = b0 * xi + z1
+                z1 = b1 * xi - a1 * yi + z2
+                z2 = b2 * xi - a2 * yi
+                y[i] = yi
+            g = G
+        out[:, c] = y
+    return out
+
+
+def sosfiltfilt(sos, x, pad):
+    """Zero-phase forward-backward filter along axis 0 with odd extension of `pad` samples at both ends
+    (scipy.signal.sosfiltfilt's method, with a longer pad for the short live window)."""
+    x = np.asarray(x, dtype=float)
+    pad = min(pad, len(x) - 1)
+    ext = np.concatenate([2 * x[0] - x[pad:0:-1], x, 2 * x[-1] - x[-2:-pad - 2:-1]])
+    y = _sosfilt(sos, ext, ext[0])
+    y = _sosfilt(sos, y[::-1], y[-1])[::-1]
+    return y[pad:pad + len(x)]
+
+
+HR_RANGE = (45.0, 180.0)        # bpm searched by beat_regularity
+REG_MIN = 0.5                   # beat regularity a clean pulse window reaches (set from the H10 check, see docs)
+HALF_HR_TOL = 6.0               # bpm: the two halves of a clean window agree on the heart rate within this
+JUMP_X = 3.0                    # a 1-s piece swinging over 3x the median piece = movement in the window
+
+
+def beat_regularity(y, fs, hr_range=HR_RANGE):
+    """Periodicity of one pulse waveform (the basic pipeline's band-passed phase): the normalised autocorrelation
+    peak over beat periods of hr_range -> (r, hr_bpm). A pulse repeats every beat (r near 1); movement and noise do
+    not (r low). When half the lag gives a nearly as high peak, that one is the beat (the longer lag is 2 beats)."""
+    y = np.asarray(y, float) - np.mean(y)
+    n = len(y)
+    lo, hi = int(fs * 60.0 / hr_range[1]), min(n - 2, int(math.ceil(fs * 60.0 / hr_range[0])))
+    if n < 4 or hi <= lo + 2 or not np.any(y):
+        return 0.0, None
+    nfft = 1 << (2 * n - 1).bit_length()
+    ac = np.fft.irfft(np.abs(np.fft.rfft(y, nfft)) ** 2, nfft)[:n]
+    ac = ac / ac[0] * n / (n - np.arange(n))                           # unbiased, 1 at lag 0
+    seg = ac[lo:hi + 1]
+    pk = [i for i in range(1, len(seg) - 1) if seg[i] >= seg[i - 1] and seg[i] > seg[i + 1]]
+    if not pk:
+        return 0.0, None
+    k = max(pk, key=lambda i: seg[i])
+    for j in pk:                                                       # sub-harmonic guard
+        if abs(2 * (j + lo) - (k + lo)) <= 2 and seg[j] >= 0.8 * seg[k]:
+            k = j
+            break
+    a, b, c = seg[k - 1], seg[k], seg[k + 1]
+    d = 0.5 * (a - c) / (a - 2 * b + c) if (a - 2 * b + c) != 0 else 0.0  # parabolic peak
+    return float(b), 60.0 * fs / (k + lo + d)
+
+
+def pulse_quality(y, fs):
+    """Quality of one RX's band-passed phase over the window: regularity and HR of the whole window and of each
+    half, and a movement check -> dict with clean (bool) and why (text when not clean)."""
+    n = len(y)
+    r, hr = beat_regularity(y, fs)
+    (r1, h1), (r2, h2) = beat_regularity(y[:n // 2], fs), beat_regularity(y[n // 2:], fs)
+    m = int(fs)
+    pp = np.array([np.ptp(y[i:i + m]) for i in range(0, n - m + 1, m)]) if n >= 2 * m else np.array([1.0])
+    jump = float(pp.max() / np.median(pp)) if np.median(pp) > 0 else float("inf")
+    why = []
+    if jump > JUMP_X:
+        why.append(f"movement (a 1-s swing {jump:.1f}x the median)")
+    if min(r, r1, r2) < REG_MIN:
+        why.append(f"irregular (regularity {min(r, r1, r2):.2f} < {REG_MIN:g})")
+    if h1 is None or h2 is None or abs(h1 - h2) > HALF_HR_TOL:
+        why.append("heart rate not steady across the window")
+    return {"reg": r, "hr_bpm": hr, "reg_halves": [r1, r2], "hr_halves": [h1, h2], "jump_x": jump,
+            "clean": not why, "why": "; ".join(why)}
+
+
+def rank_best(marks):
+    """Best saved position: the most regular beat (team's phase pipeline) among clean readings; when none is clean,
+    none is best (the beam score alone picked movement, 2026-12-13)."""
+    clean = [m for m in marks if m.get("q_clean") and m.get("q_reg") is not None]
+    return max(clean, key=lambda m: m["q_reg"], default=None)
 
 
 def hr_subharmonic(f, p, hr):
@@ -650,11 +972,20 @@ class Engine:
             raise SystemExit("no usable range bins (bin 0 has no phase)")
         self.prof_bins = list(range(min(16, half)))
         self.far = [bt.FAR_BIN] if self.chirps > 1 and bt.FAR_BIN < half else []
-        self.bins = sorted(set(self.prof_bins) | set(self.an_bins) | set(self.far))
+        self.basic_bin = opt.basic_bin if opt.basic_bin is not None and 0 < opt.basic_bin < half else None
+        self.bins = sorted(set(self.prof_bins) | set(self.an_bins) | set(self.far) |
+                           ({self.basic_bin} if self.basic_bin else set()))
         self.col = {b: k for k, b in enumerate(self.bins)}
         self.E = bt.dft_matrix(self.samples, self.bins)
+        # "basic processing" (the team's offline pipeline): np.hanning window + FFT, chirps averaged, phase of one
+        # bin per RX, unwrapped, Butterworth band-pass. Same bins, its own (symmetric) window.
+        self.Eh = (np.exp(-2j * np.pi * np.outer(np.arange(self.samples), self.bins) / self.samples)
+                   * np.hanning(self.samples)[:, None]).astype(np.complex64)
+        self.basic_rx = [r for r in opt.basic_rx if r in (1, 2, 3)] or [1, 2, 3]
+        self.basic_sos = butter_bandpass_sos(opt.basic_order, opt.basic_band[0], opt.basic_band[1], float(info["fs"]))
         self.win_n = max(2, int(round(opt.win * self.fs)))
         self.ring = np.zeros((self.win_n + int(round(2 * self.fs)), 3, self.chirps, len(self.bins)), np.complex64)
+        self.ringh = np.zeros_like(self.ring)
         self.raw = np.zeros((max(2, int(round(4.0 * self.fs))), 3, self.samples), np.float32)  # chirp-averaged
         self.noise = bt.noise_band(self.fs, opt.noise_band)
         self.lock = threading.Lock()
@@ -676,6 +1007,7 @@ class Engine:
         self.t_start = time.time()
         self.seen = -1
         self.prev_axis = None
+        self.h10 = None                                      # H10Live when --h10
 
     # -- input
     def push(self, frames):
@@ -687,11 +1019,13 @@ class Engine:
         x = frames.astype(np.float32)
         x -= x.mean(axis=-1, keepdims=True)
         X = x @ self.E                                             # (k, 3, chirps, bins)
+        Xh = x @ self.Eh
         rawm = frames.mean(axis=2, dtype=np.float32)               # (k, 3, samples)
         step = 1e6 / self.fs
         with self.lock:
             t_us = self.t_next_us + step * np.arange(k)
             ring_put(self.ring, self.n_total, X)
+            ring_put(self.ringh, self.n_total, Xh)
             ring_put(self.raw, self.n_total, rawm)
             self.n_total += k
             self.n_valid += k
@@ -743,6 +1077,7 @@ class Engine:
         with self.lock:
             n = min(self.n_valid, self.win_n)
             X = ring_last(self.ring, self.n_total, n) if n else None
+            Xh = ring_last(self.ringh, self.n_total, n) if n else None
             cal, seq = self.cal, self.n_total
         fs = self.fs
         need = int(round(min(MIN_S, self.opt.win) * fs))
@@ -813,7 +1148,14 @@ class Engine:
         wv = wave["wave"]
         L = min(len(wv), int(round(8 * fs)))
         dec = max(1, int(round(fs / 50.0)))
+        h10_hr = self.h10.window_hr(dur) if self.h10 else None
+        ecg = self.h10.ecg_segment(time.time(), 8.0) if self.h10 else None
+        basic = self.basic(Xh, b, L, dec, h10_hr)
+        bq = basic["quality"][basic["best"]]
         summ = {"t": round(time.time() - self.t_start, 2), "clock": datetime.datetime.now().strftime("%H:%M:%S"),
+                "q_reg": bq["reg"], "q_hr_bpm": bq["hr_bpm"], "q_rx": basic["rx"][basic["best"]], "q_clean": bq["clean"],
+                "q_why": bq["why"], "q_bin": basic["bin"], "q_p2p_rad": basic["p2p_rad"][basic["best"]],
+                "h10_hr_bpm": h10_hr, "h10_diff_bpm": bq.get("h10_diff"),
                 "beam_cv_db": best["beam_cv_db"], "best_bin": b, "best_range_cm": best["range_cm"],
                 "best_rx": bt.RX_NAMES[best_rx], "best_rx_db": best["snr_rx_db"][best_rx],
                 "snr_rx_db": best["snr_rx_db"], "pulse_A_deg": best["pulse_A"], "pulse_B_deg": best["pulse_B"],
@@ -828,11 +1170,39 @@ class Engine:
                "beam_weights": best["beam_weights"], "noise_coherence_max": noise_coh, "chirps": chirps,
                "profile": {"bins": self.prof_bins, "range_cm": [100.0 * k * self.bin_m for k in self.prof_bins],
                            "rx_db": prof},
-               "wave": {"t": (np.arange(len(wv) - L, len(wv))[::dec] - len(wv)) / fs, "lsb": wv[-L:][::dec]}}
+               "wave": {"t": (np.arange(len(wv) - L, len(wv))[::dec] - len(wv)) / fs, "lsb": wv[-L:][::dec]},
+               "basic": basic, "ecg": ecg}
         with self.lock:
             self.result = bt.jsonable(res)
             self.history.append(bt.jsonable(summ))
             self.seen = seq
+
+    def basic(self, Xh, best_bin, L, dec, h10_hr=None):
+        """The team's basic processing on the live window: chirps averaged, phase of one bin per RX, unwrapped,
+        zero-phase Butterworth band-pass (radians). Bin: --basic-bin, else the page's best bin."""
+        bb = self.basic_bin or best_bin
+        R = Xh[:, :, :, self.col[bb]].mean(axis=2)                          # (n, 3)
+        ph = np.unwrap(np.angle(R[:, [r - 1 for r in self.basic_rx]]), axis=0)
+        yw = sosfiltfilt(self.basic_sos, ph, int(round(3 * self.fs)))
+        q = [pulse_quality(yw[:, i], self.fs) for i in range(yw.shape[1])]
+        if h10_hr is not None:                                            # H10 reference: the HR must agree
+            for x in q:
+                x["h10_diff"] = (x["hr_bpm"] - h10_hr) if x["hr_bpm"] else None
+                x["h10_match"] = x["h10_diff"] is not None and abs(x["h10_diff"]) <= H10_TOL
+                if not x["h10_match"]:
+                    x["clean"] = False
+                    x["why"] = "; ".join(filter(None, [x["why"], "radar HR " + (f"{x['hr_bpm']:.0f}" if x["hr_bpm"]
+                                         else "-") + f" vs H10 {h10_hr:.0f} bpm"]))
+        match = [i for i, x in enumerate(q) if x.get("h10_match")]
+        cand = match or range(len(q))
+        k = max(cand, key=lambda i: q[i]["reg"])                          # best RX = most regular beat (H10-matched)
+        y = yw[-L:]
+        lo, hi = self.opt.basic_band
+        return {"bin": int(bb), "fixed": self.basic_bin is not None, "rx": [f"RX{r}" for r in self.basic_rx],
+                "t": (np.arange(-L, 0)[::dec]) / self.fs, "rad": [y[::dec, i] for i in range(y.shape[1])],
+                "p2p_rad": [float(np.ptp(y[:, i])) for i in range(y.shape[1])],
+                "quality": q, "best": k, "reg_min": REG_MIN, "h10_hr": h10_hr, "h10_tol": H10_TOL,
+                "filter": f"Butterworth order {self.opt.basic_order}, {lo:g}-{hi:g} Hz, zero-phase"}
 
     def analyse_reflector(self):
         with self.lock:
@@ -908,7 +1278,11 @@ class Engine:
             m = dict(r["summary"], n=n, label=label or f"P{n}")
             self.marks.append(m)
         self.save_marks()
-        return True, f"marked {m['label']}: {m['beam_cv_db']:.1f} dB"
+        hr = f", HR {m['q_hr_bpm']:.0f}" if m.get("q_hr_bpm") else ""
+        if m.get("h10_hr_bpm"):
+            hr += f" (H10 {m['h10_hr_bpm']:.0f})"
+        state = "clean" if m.get("q_clean") else f"NOT clean ({m.get('q_why')}): not ranked"
+        return True, f"saved {m['label']}: beat regularity {m['q_reg']:.2f}{hr} ({m['q_rx']}), {state}"
 
     def clear_marks(self):
         with self.lock:
@@ -947,7 +1321,7 @@ class Engine:
             return False, "seconds?"
         if not 1.0 <= seconds <= 600.0:
             return False, "record 1-600 s"
-        name = safe_name(name, "evkit" if self.info["kind"] == "evalkit" else "replay")
+        name = safe_name(name, {"evalkit": "evkit", "board-stream": "bflive"}.get(self.info["kind"], "replay"))
         with self.lock:
             if self.rec is not None:
                 return False, "already recording"
@@ -1020,8 +1394,7 @@ class Engine:
             hist = [h for h in self.history if h["t"] >= t_now - 120.0]
             best = max(self.history, key=lambda h: h["beam_cv_db"] if h["beam_cv_db"] is not None else -1e9,
                        default=None)
-            best_mark = max(self.marks, key=lambda h: h["beam_cv_db"] if h["beam_cv_db"] is not None else -1e9,
-                            default=None)
+            best_mark = rank_best(self.marks)
             rec = self.rec
             st = {"source": self.info["desc"], "kind": self.info["kind"], "mode": self.mode,
                   "settings": self.settings_text(), "fs": self.fs, "fps_measured": fps, "frames": self.n_total,
@@ -1037,12 +1410,14 @@ class Engine:
                   "refl": self.refl if self.mode == "reflector" else None,
                   "history": [{"t": h["t"] - t_now, "beam": h["beam_cv_db"], "rx": h["snr_rx_db"], "clock": h["clock"],
                                "A": h.get("pulse_A_deg"), "B": h.get("pulse_B_deg"),
-                               "cohA": h.get("coh_A"), "cohB": h.get("coh_B")}
+                               "cohA": h.get("coh_A"), "cohB": h.get("coh_B"),
+                               "hr": h.get("q_hr_bpm"), "h10": h.get("h10_hr_bpm"), "clean": h.get("q_clean")}
                               for h in hist],
                   "trail": [[h["uA"], h["uB"]] for h in list(self.history)[-20:] if h["t"] >= t_now - 30.0],
                   "marks": self.marks, "best": best, "best_mark": best_mark,
                   "angle_ok_deg": bt.ANGLE_OK_DEG, "pulse_band": bt.PULSE_BAND, "noise_band": self.noise,
-                  "bin_cm": 100.0 * self.bin_m, "chirps": self.chirps}
+                  "bin_cm": 100.0 * self.bin_m, "chirps": self.chirps,
+                  "h10": self.h10.state() if self.h10 else None}
             st = bt.jsonable(st)
         return json.dumps(st, allow_nan=False)
 
@@ -1138,6 +1513,22 @@ def build_parser():
                                  epilog="Procedure and how to read the results: docs/beamforming_test.md")
     ap.add_argument("--replay", metavar="CAPTURE", help="replay a capture folder in real time instead of the eval kit")
     ap.add_argument("--speed", type=float, default=1.0, help="replay speed (default 1)")
+    ap.add_argument("--stream", action="store_true",
+                    help="our PCB (firmware_v2 2.3.0+) live over USB: radar frames straight to the PC, 1 chirp per "
+                         "frame, nothing written to the board's flash")
+    ap.add_argument("--h10", nargs="?", const="Polar H10", metavar="NAME",
+                    help="Polar H10 heart rate as the reference (Bluetooth, standard HR service, no pairing): a "
+                         "position is clean only when the radar HR agrees within 5 bpm. NAME = part of the strap name "
+                         "(default 'Polar H10')")
+    ap.add_argument("--h10-no-ecg", action="store_true",
+                    help="with --h10: heart rate only, no ECG plot (no Bluetooth pairing needed)")
+    ap.add_argument("--basic-bin", type=int, metavar="BIN",
+                    help="basic processing (phase per RX): fixed range bin, like BIN_BEST (default: the page's best bin)")
+    ap.add_argument("--basic-rx", type=int, nargs="+", default=[1, 2, 3], metavar="RX",
+                    help="basic processing: antennas to show, like RX_LIST (default 1 2 3)")
+    ap.add_argument("--basic-band", type=float, nargs=2, default=list(bt.PULSE_BAND), metavar=("LO", "HI"),
+                    help="basic processing: Butterworth band-pass edges in Hz (default 0.75 5)")
+    ap.add_argument("--basic-order", type=int, default=4, help="basic processing: Butterworth order (default 4)")
     ap.add_argument("--board", type=int, nargs="?", const=12, metavar="SECONDS",
                     help="our PCB (firmware_v2) near-live: repeat SECONDS-long radar recordings (default 12) and "
                          "read each back over USB; the page runs one cycle behind")
@@ -1205,6 +1596,9 @@ def main():
     if opt.replay:
         src = ReplaySource(opt.replay, opt.speed)
         default_cal = bt.DEFAULT_CAL if src.from_board() else CAL_EVALKIT
+    elif opt.stream:
+        src = BoardStreamSource()
+        default_cal = bt.DEFAULT_CAL
     elif opt.board:
         if not 7 <= opt.board <= 120:
             ap.error("--board SECONDS must be 7..120 (the window needs 6 s)")
@@ -1217,6 +1611,9 @@ def main():
             sys.exit(src.check())
     info = src.open()
     eng = Engine(info, opt, opt.cal or default_cal)
+    if opt.h10:
+        eng.h10 = H10Live(opt.h10, csv_path=os.path.join(eng.marks_dir, f"h10_rr_{eng.session}.csv"),
+                          ecg=not opt.h10_no_ecg).start()
     stop = threading.Event()
 
     def source_thread():
@@ -1481,6 +1878,57 @@ def selftest():
               f"{n_rep[0]} frames in 0.5 s at 20x (about 2000)")
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
+
+    # team's basic pipeline: Butterworth design, beat regularity, clean gate, ranking
+    fs_q = 200.0
+    sos = butter_bandpass_sos(4, 0.75, 5.0, fs_q)
+    zc = np.exp(1j * 2 * np.pi * np.array([0.75, 5.0, 2.0]) / fs_q)
+    hq = np.abs(np.prod([(s_[0] + s_[1] / zc + s_[2] / zc ** 2) / (1 + s_[4] / zc + s_[5] / zc ** 2) for s_ in sos], axis=0))
+    check("Butterworth band-pass", np.allclose(hq[:2], 1 / math.sqrt(2), atol=1e-6) and hq[2] > 0.99,
+          f"|H| {hq[0]:.4f} / {hq[1]:.4f} at the edges, {hq[2]:.4f} at 2 Hz")
+    tq = np.arange(int(12 * fs_q)) / fs_q
+    beat = np.sin(2 * np.pi * 1.25 * tq) + 0.4 * np.sin(2 * np.pi * 2.5 * tq + 1.0)        # 75 bpm with a harmonic
+    rng_q = np.random.default_rng(7)
+    yb = sosfiltfilt(sos, (beat + 0.3 * rng_q.standard_normal(len(tq)))[:, None], 600)[:, 0]
+    yn = sosfiltfilt(sos, rng_q.standard_normal(len(tq))[:, None], 600)[:, 0]
+    ym = yb.copy()
+    ym[1000:1200] += 12 * np.hanning(200)                                                   # a movement
+    qb, qn, qm = pulse_quality(yb, fs_q), pulse_quality(yn, fs_q), pulse_quality(ym, fs_q)
+    check("beat regularity", qb["clean"] and abs(qb["hr_bpm"] - 75) < 1.5 and not qn["clean"] and qn["reg"] < 0.5
+          and not qm["clean"] and "movement" in qm["why"],
+          f"pulse {qb['reg']:.2f} at {qb['hr_bpm']:.1f} bpm clean; noise {qn['reg']:.2f} ({qn['why']}); "
+          f"with a movement: {qm['why']}")
+    mk = [{"n": 1, "q_reg": 0.95, "q_clean": False}, {"n": 2, "q_reg": 0.7, "q_clean": True},
+          {"n": 3, "q_reg": 0.8, "q_clean": True}]
+    check("ranking", rank_best(mk)["n"] == 3 and rank_best(mk[:1]) is None,
+          "best = most regular clean reading; unclean readings are never best")
+
+    # H10 reference: window heart rate from R-R arrivals, and the agreement gate in basic()
+    h = H10Live()
+    t_h = time.time()
+    for i in range(15):
+        h.rr.append((t_h - 12 + i * 0.8, 800.0))
+    hr_w = h.window_hr(12.0, now=t_h)
+    info_q = {"fs": fs_q, "chirps": 1, "samples": 256, "f0": 58e9, "f1": 63.5e9, "shape": {}, "kind": "replay",
+              "desc": "selftest", "meta": {}}
+    eng_q = Engine(info_q, build_parser().parse_args(["--basic-bin", "1"]), "none.json", out_dir=tempfile.gettempdir(),
+                   marks_dir=tempfile.gettempdir())
+    ph_q = 0.01 * (np.sin(2 * np.pi * 1.25 * tq) + 0.4 * np.sin(2 * np.pi * 2.5 * tq + 1))
+    Xq = np.zeros((len(tq), 3, 1, len(eng_q.bins)), complex)
+    for r_ in range(3):
+        Xq[:, r_, 0, eng_q.col[1]] = 100 * np.exp(1j * (0.5 * r_ + ph_q)) + 0.05 * rng_q.standard_normal(len(tq))
+    g_ok = eng_q.basic(Xq, 1, 1600, 4, 76.0)
+    g_bad = eng_q.basic(Xq, 1, 1600, 4, 95.0)
+    q_ok, q_bad = g_ok["quality"][g_ok["best"]], g_bad["quality"][g_bad["best"]]
+    st_box = []
+    th_st = threading.Thread(target=lambda: st_box.append(h.state()), daemon=True)
+    th_st.start()
+    th_st.join(2)                                                       # a lock taken twice would hang here
+    check("H10 reference", hr_w is not None and abs(hr_w - 75.0) < 0.1 and H10Live().window_hr(12) is None
+          and bool(st_box) and "hr_12s" in st_box[0]
+          and q_ok["clean"] and not q_bad["clean"] and "H10 95" in q_bad["why"],
+          f"window HR {hr_w:.1f} bpm from R-R; radar {q_ok['hr_bpm']:.1f} bpm clean with H10 76, "
+          f"rejected with H10 95 ({q_bad['why']})")
     n_bad = checks.count(False)
     print(f"self-test: {len(checks) - n_bad} passed, {n_bad} failed")
     return 1 if n_bad else 0

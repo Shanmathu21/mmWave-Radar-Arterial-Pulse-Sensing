@@ -11,7 +11,10 @@
 - **Ethics:** the wrist scan is a device check on a team member, not study data. No subject data before the ethics approval.
 - **Tools** (numpy only):
   - `host/beamform_test.py`, for recordings. Self-test: `python host/beamform_test.py --selftest` (18 checks, a few seconds).
-  - `host/beamform_live.py` with `host/beamform_live.html`, the live view. Self-test: `python host/beamform_live.py --selftest` (21 checks).
+  - `host/beamform_live.py` with `host/beamform_live.html`, the live view. Self-test: `python host/beamform_live.py --selftest` (25 checks).
+
+**v1 (2026-12-13): live placement on our board.** See *Live view on our board (v1)* below: firmware 2.3.0 streams the radar
+over USB to the PC, and positions are ranked by the beat regularity of our phase pipeline.
 
 ## What the test answers
 
@@ -85,6 +88,79 @@ White noise would give 0 dB excess and a 6.0 dB averaging gain. Recordings: `cap
 - **For our board:** RX2 is already clean with the current setting (−43.3 dB). The kit's default might make RX2 worse while it fixes RX1 and RX3. Always on should help all three if the explanation is right.
   - Test both on our board before choosing: 20 s on the table each, with the same analysis.
   - That needs a firmware switch for the power mode, plus the matching change in `host/bgt60_config.py`, which checks the firmware's registers word by word. The switch is not written yet.
+
+## Live view on our board (v1)
+
+**Goal:** find, approximately, the place on the wrist where the radar gives the best pulse. Watch the pulse live, move
+the board, compare, keep the best spot. A device check on a team member, not study data.
+
+**Start** (board on USB, firmware_v2 2.3.0 or newer):
+
+```
+cd C:\Users\UNIWO\Firmware_test\firmware\firmware_v2
+python host\beamform_live.py --stream
+```
+
+Open http://127.0.0.1:8765. Ctrl+C stops it; the board switches the radar off when the program closes the port.
+
+- **Stream (firmware 2.3.0, `CMD_STREAM`):** radar only, straight to the PC over USB, nothing written to the flash. The
+  radar runs the recording settings (4 chirps, 200 frames/s); 1 chirp of each frame is sent (~240 kB/s), because all 4
+  (~0.93 MB/s) is too close to the limit of full-speed USB. Checked on the board: 200 frames/s, 0 gaps.
+- **Per position:** move, hold still ~2 s, press **R** (restart window: the movement is thrown away), hold still until
+  the pulse card shows **✓ clean** for a few seconds, type a name, press **M** (save position). **P** pauses the display.
+  **Record** saves raw data on the PC (`captures/`).
+
+**Processing.** Two waveforms side by side:
+
+1. *Beam* (left from the paper's steps): band-pass 0.75–5 Hz, max-SNR combination of RX1–RX3, projected on the main
+   I/Q axis, in LSB. Its score (pulse-band power over 20–90 Hz) is shown but **not used for ranking**: on 2026-12-13 it
+   ranked the opposite side of the wrist best (largest swing, heart rate 63 against 82–88 everywhere else = movement).
+2. *Basic processing* (our offline pipeline): Hann window + FFT per chirp, chirps averaged, unwrapped phase of one bin
+   per RX, Butterworth band-pass (order 4, 0.75–5 Hz, zero-phase; numpy, same design as scipy's), in radians. Checked
+   against the offline code on a kit recording: correlation 1.0000. Options: `--basic-bin` (fixed bin, default the
+   best bin), `--basic-rx`, `--basic-band LO HI`, `--basic-order`.
+
+**Ranking: beat regularity** of the basic-processing phase = autocorrelation peak at 45–180 bpm (1 = identical beats),
+best RX. A reading is **clean** when the regularity is at least 0.5 over the 12-s window and in each half, both halves
+give the same heart rate (±6 bpm), and no 1-s swing is over 3× the others. ★ = the most regular clean position;
+readings that are not clean are saved but never ranked.
+
+| Check of the ranking metric (12-s windows) | Regularity (median) | Clean windows | Heart rate |
+|---|---|---|---|
+| Our board, 200 frames/s, 1 chirp, H10 on the chest (`pcsync_20261211-103930`) | 0.63 | 47 % | clean windows vs H10: median error 1.1 bpm, all within 5 bpm |
+| No wrist in front (3 eval-kit recordings) | 0.21–0.31 | 0 % | – |
+| Eval kit on the wrist (`mathu_static`) | 0.83 | 100 % | – |
+| Walking (`rehearsal_siva_walk`, round 1) | 0.67 | 57 % | steps repeat like beats |
+
+**First use on the board (2026-12-13, 12 positions):** clean: P11 0.84 (★), P1 0.83 (the known good spot), P9 0.72;
+the other 9 were not clean (mostly irregular); the opposite side was no longer ranked.
+
+**Limits:** repeating movement (walking, tremor) can pass as clean, so place the board sitting still; readings near
+0.5 flicker; 9 of 12 positions failed, either weak spots or a threshold too strict for our board (not settled). The
+filter settings are assumed until they are matched to the offline `butterworth_filter`.
+
+### v2 (2026-12-13): Polar H10 as the reference
+
+```
+python host\beamform_live.py --stream --h10
+```
+
+Wear the H10 (wet electrodes) and close the Polar apps on the phone. The laptop connects to it by itself and reconnects
+if the link drops.
+
+- **Heart-rate check:** the H10's heart rate over the same 12 s (mean of its R-R intervals) is compared with the radar
+  heart rate. A reading is **clean only if they agree within ±5 bpm**, on top of the regularity rules. This rejects
+  repeating movement (walking passed the regularity check alone). An RX that agrees with the H10 is preferred as the
+  best RX. Saved positions get an H10 column.
+- **Plots:** the H10 ECG over the last 8 s, on the same time axis as the radar waveforms (placed by the PC clock,
+  about ±0.1 s: compare the rhythm, not exact timing); heart rate, radar vs H10, over the last 2 minutes.
+- **Files** (`captures/beamform_live/`): `h10_rr_<session>.csv` (PC time, HR, R-R) and `h10_ecg_<session>.txt`
+  (Polar Sensor Logger columns).
+- The ECG needs a fresh Bluetooth pairing on every start (done by the script, as `h10_logger.py`; about 15 s).
+  `--h10-no-ecg` uses the standard heart-rate service only (no pairing, no ECG plot).
+- Checks: the laptop receives the H10 accelerometer at 201 Hz without gaps (`h10_logger.py`, 20 s) and ECG at
+  130 Hz; live on the board, radar 59.8 vs H10 61.9 bpm (clean); self-test: a 75-bpm radar pulse is clean with H10 76
+  and rejected with H10 95.
 
 ## Live view: find the position by wearing the eval kit
 

@@ -214,6 +214,7 @@ USB-C to the PC (battery may stay connected; the Q1/D1 power path keeps it isola
 | `python host/fw2.py start [--seconds 60] [--sensors ppg+imu]` / `stop` | PC recording, as in v1; `--sensors` records only those sensors (2.2.0) |
 | `python host/fw2.py ppgcfg led_pa=64 tint=2` | PPG settings for the next recordings (2.2.0): the named fields, all others the `app_config.h` defaults; `--defaults` goes back to `app_config.h`. Held in RAM until the board resets |
 | `python host/ppg_sweep.py docs/sweeps/<plan>.csv [--h10] [--repeat 2]` | PPG test sweep (2.2.0): one recording per CSV row, then reads the flash, builds `captures/ppgsweep_*/runNN_*` and scores every run (`ppg_quality.csv`). `--dry-run` checks a plan. See [docs/ppg_test_plan.md](docs/ppg_test_plan.md) |
+| `python host/beamform_live.py --stream` | live placement view (2.3.0): radar streamed over USB to the PC (1 of 4 chirps, nothing to the flash), page at http://127.0.0.1:8765, positions ranked by beat regularity. Add `--h10` for the Polar H10 as the reference (heart rate must agree; ECG and heart-rate plots). See [docs/beamforming_test.md](docs/beamforming_test.md) |
 | `python host/ppg_quality.py captures/<folder>` | PPG quality metrics (DC, noise, SNR, SQI, HR error vs H10, ambient) for every recording below a folder |
 | `python host/tapdetect.py captures/<session>` | replay the tap detector on a recorded session (try other thresholds with `--jerk-mg` etc.) |
 
@@ -303,6 +304,7 @@ types (the UART driver is not built).
 | 2.2.0 host: `ppg_sweep.py` | plan checks and run order; per-run loop on a simulated board (normal, refused settings, failed start); read-back + H10 crop + scoring on a saved dump (`pcsync_20261211-103930`: same metrics as before) |
 | Field timing 2 + 8 + 2 min, sync walks instead of knocks (2026-12-11): firmware build | done |
 | `sync_motion.py` offset + drift fit | synthetic 12-min recordings (80 ppm): static with walks at both ends and a full walk find the drift within 1 ppm, H10 error < 1 ms; one walk only falls back to offset only and says why; `rec_15` output byte-identical to before |
+| 2.3.0 live radar stream (`CMD_STREAM`, 2026-12-13) | flashed; 200 frames/s, 0 gaps over USB; radar off on stop and when the PC closes the port (status idle, radar=0); recording, sessions unchanged. 2.2.0 binary kept in `fw_backup_2.2.0_build20261213_before_stream/` |
 | **Still to do (field protocol)** | full rehearsal on a team member (device check, not study data): static, walk, run as in [docs/field_protocol.md](docs/field_protocol.md); `collect`; `sync_motion.py` USABLE with `offset + drift` on all 3; PPG saturation while running |
 | **Still to do on the board (2.2.0)** | flash 2.2.0; `fw2.py info` shows `CFG ppg ...`; run `docs/sweeps/p1_exit_check.csv` (6 runs, right settings in each `config.json`, 0 gaps, 0 I2C errors, no `PPG config problem`); check whether MEAS2 uses tags 1/7 (`frame_tag_order` in `config.json`) |
 | **Still to do on the board** | flash 2.0.1 and repeat the bench session, VDDA vs a multimeter, knocks against the H10 on the chest, a walking round on the wrist, battery run |
