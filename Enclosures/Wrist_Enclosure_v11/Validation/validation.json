@@ -1,0 +1,562 @@
+{
+ "rows": [
+  {
+   "check": "base: valid closed solid",
+   "measured": "closed=True, shells=1, vol=4413.1 mm3",
+   "requirement": "single closed manifold solid",
+   "result": "PASS",
+   "note": "nonmanifold=0, misoriented=0, face-loop area err=1.53e-07 mm2, genus=4.0"
+  },
+  {
+   "check": "lid: valid closed solid",
+   "measured": "closed=True, shells=1, vol=9956.8 mm3",
+   "requirement": "single closed manifold solid",
+   "result": "PASS",
+   "note": "nonmanifold=0, misoriented=0, face-loop area err=2.59e-07 mm2, genus=4.0"
+  },
+  {
+   "check": "Radar antenna face -> skin reference",
+   "measured": "3.360 mm",
+   "requirement": "3.36 mm target",
+   "result": "PASS",
+   "note": "face = U4 antenna sub-solid top (z=+0.90 local); skin ref = flat contact plateau Z=0"
+  },
+  {
+   "check": "Radar gap variation across aperture (wrist curvature)",
+   "measured": "0.000 mm",
+   "requirement": "documented",
+   "result": "PASS",
+   "note": "aperture at skin spans |Y|<= 6.03; plateau half-width 9.0"
+  },
+  {
+   "check": "PPG LED face -> skin",
+   "measured": "0.000 mm",
+   "requirement": "<= 0.8",
+   "result": "PASS",
+   "note": ""
+  },
+  {
+   "check": "PPG photodiode window -> skin",
+   "measured": "0.070 mm (+0.000 curvature)",
+   "requirement": "<= 0.8",
+   "result": "PASS",
+   "note": "PD bodies inside flat plateau"
+  },
+  {
+   "check": "Sensor faces point to wrist (-Z)",
+   "measured": "radar n=(0, 0, -1), PPG n=(0, 0, -1)",
+   "requirement": "n = (0,0,-1)",
+   "result": "PASS",
+   "note": ""
+  },
+  {
+   "check": "Sensing centres not coaxial",
+   "measured": "dX=13.02 mm, dY=-0.07 mm (PPG as fitted)",
+   "requirement": "offset, both on artery line",
+   "result": "PASS",
+   "note": "photodiode centre X 2.14 (board turned 180 deg on its pegs)"
+  },
+  {
+   "check": "Radar beam cone free of enclosure material",
+   "measured": "0.0000 mm3",
+   "requirement": "0 (open aperture, no radome)",
+   "result": "PASS",
+   "note": "cone half-angle 40.0 deg + 0.5 mm margin, antenna face to skin"
+  },
+  {
+   "check": "PPG PCB / parts outside radar beam",
+   "measured": "none",
+   "requirement": "no blockage",
+   "result": "PASS",
+   "note": ""
+  },
+  {
+   "check": "Radar parts (other than U4) inside beam",
+   "measured": "none",
+   "requirement": "none",
+   "result": "PASS",
+   "note": ""
+  },
+  {
+   "check": "PPG optical paths (LED/PD -> skin) open",
+   "measured": "0.0000 mm3 material",
+   "requirement": "0",
+   "result": "PASS",
+   "note": "separate opaque wells; barrier LED-PD = 1.28 mm"
+  },
+  {
+   "check": "PCB components vs base/lid (bbox, conservative)",
+   "measured": "min clearance 0.20 mm (R1:S1)",
+   "requirement": ">= 0 (no overlap)",
+   "result": "PASS",
+   "note": "tested inflations 0..2 mm; R1:S1=0.20; PPG:D1=0.30; PPG:D2=0.30; PPG:LED1=0.30; R1:C39=0.30"
+  },
+  {
+   "check": "Radar board vs base and lid (outside its mounting holes)",
+   "measured": "0.00 mm",
+   "requirement": ">= 0 (contact only)",
+   "result": "PASS",
+   "note": "board sits on the base rim and bosses, lid bosses touch its back face; pin passes through its hole"
+  },
+  {
+   "check": "Radar board lateral clearance in lid pocket",
+   "measured": "0.40 mm per side",
+   "requirement": "0.2-0.4 mm printed fit",
+   "result": "PASS",
+   "note": "v2: 0.25 mm + 0.05 mm press-fit pads (printed too tight); v3 board located by M3 shanks in its 3.12 mm holes"
+  },
+  {
+   "check": "Radar board clamping (3 screw bosses + pin pad)",
+   "measured": "lid contact at all clamp points: True; lid/board overlap 0.000 mm3",
+   "requirement": "clamped at holes only, no press-fit",
+   "result": "PASS",
+   "note": "board seat Z 4.26 unchanged -> radar face to skin unchanged"
+  },
+  {
+   "check": "PPG board vs base (pocket, outside the latches)",
+   "measured": "0.00 mm",
+   "requirement": ">= 0",
+   "result": "PASS",
+   "note": "board 1.2 mm as fitted: clearance -X/+X 0.28/0.32 mm, -Y/+Y 0.48/0.32 mm (pocket as v7; turned, the board sits +0.08 mm in Y because its holes are not centred on it); end pads 35.02 mm apart for the measured 34.9 mm board"
+  },
+  {
+   "check": "PPG holder: end latches on sideways beams (measured on solid)",
+   "measured": "3 latches; pad gap 0.05 mm to board end, latch 0.20 mm over the top edge, underside 0.04 mm above it; strain 1.3% snapping in (1.6% if the board is pushed to that end), 0.0% held",
+   "requirement": "latches both ends, no squeeze, <= 3% snapping",
+   "result": "PASS",
+   "note": "beam 0.8 mm thick, 5.8 mm long in the end wall, flexes outward into a 0.5 mm slot; fixed end 4.30 mm from the latch centre; latch 0.2 mm over the free board end (v6 0.15 over the squeezed board); underside 45 deg (releasable), lead-in 35 deg. Turned board as fitted: moves -0.03 mm in Y on its pegs, then -Y/+Y pad gap 0.10/0.00 mm, latch 0.15/0.25 mm over the ends"
+  },
+  {
+   "check": "PPG holder: 2 radar-side latches on sideways beams (measured on solid)",
+   "measured": "Y = -13.8, +13.8 mm; pad 0.05 mm from the board edge; latch 0.30 mm over the edge, 0.15 mm once the board rests against its pegs, underside 0.03 mm above it there; strain 1.0% snapping in (2.3% if forced toward the clamps), 0% held",
+   "requirement": "pin the radar-side edge down, no squeeze, <= 3% strain",
+   "result": "PASS",
+   "note": "beam 0.8 mm thick, 5.8 mm long along the +X wall, fixed end 4.30 mm from the latch centre on a block 0.41 mm under the nearest radar part; 45 deg underside pushes the board 0.15 mm against its pegs (peg play); outside the radar window. Turned board as fitted: latch 0.13 mm over its seated edge, underside 0.05 mm above it"
+  },
+  {
+   "check": "PPG latch beams free to flex (probed on the solid)",
+   "measured": "all free, fixed at one end",
+   "requirement": "slot behind, gaps at the free end, under and above; solid fixed end",
+   "result": "PASS",
+   "note": "5 beams, 5.8 mm long, 0.8 mm thick, 0.5 mm slot; the wall bridges over the end beams"
+  },
+  {
+   "check": "LED window vs SFH 7018A (2.4 x 2.4 x 0.6 mm, +-0.1)",
+   "measured": "window 3.3 x 3.2 mm centred on the LED pads (X 2.51, +0.38 from PD axis); margin 0.40 mm per side; 0.83 mm if the LED sits on the PD axis instead",
+   "requirement": "LED fits with clearance, symmetric on its pads",
+   "result": "PASS",
+   "note": "LED-PD light barrier 1.28 mm; v1-v6 window 2.55 x 2.35 mm was narrower than the real LED"
+  },
+  {
+   "check": "PPG orientation as fitted (v8)",
+   "measured": "turned 180 deg on its pegs: cable connector toward the lift notch; LED window centre X 2.51 (v7 1.38, +1.13), photodiode windows centre X 2.14 (v7 1.76)",
+   "requirement": "windows centred on the parts as fitted; cable exit beside the connector",
+   "result": "PASS",
+   "note": "measured on the solid: window centres within 0.000 mm of the LED / photodiodes; cable exit notch at the connector mouth X -5.50 added (v7 notch at X 9.39 kept)"
+  },
+  {
+   "check": "Base floor under PPG board (board face -> skin)",
+   "measured": "0.60 mm measured on solid; PD windows 0.07 mm, LED 0.00 mm from skin",
+   "requirement": "<= 0.8 mm everywhere",
+   "result": "PASS",
+   "note": "optical parts sit in open wells, so the sensors are closer to the skin than the floor thickness; 0.8 mm = 4 layers at 0.2 mm"
+  },
+  {
+   "check": "PPG lift notch (-X long side)",
+   "measured": "open under board edge: True; 0.2 mm skin below; Y 6.5..9.5",
+   "requirement": "pick reaches under the board",
+   "result": "PASS",
+   "note": "lift the -X edge, the tabs release on their 45 deg latch faces; no tools on the tabs needed"
+  },
+  {
+   "check": "PPG vs radar PCB parts (bbox gap)",
+   "measured": "0.20 mm (U1 - U5)",
+   "requirement": "> 0.5 mm (design margin); > 0 = no contact",
+   "result": "CHECK",
+   "note": "real thicknesses: radar 1.4 mm, PPG 1.2 mm; back-side parts shifted accordingly. Closest pair overlaps 5.00 x 2.76 mm in plan (bounding boxes)"
+  },
+  {
+   "check": "PPG locating pegs (option A) in drill-file holes",
+   "measured": "2 pegs D2.80 in D3.099 holes at (1.95,14.54), (1.95,-14.47)",
+   "requirement": "locate, no screws/nuts",
+   "result": "PASS",
+   "note": "peg top Z 1.70 below board back 1.80; vertical hold by 5 latches on sideways beams; zero height added"
+  },
+  {
+   "check": "P1 solder tails vs PPG board and pegs",
+   "measured": "1.46 mm to PPG back, 1.56 mm to peg top",
+   "requirement": "> 0.5 mm",
+   "result": "PASS",
+   "note": "tail tips Z 3.26 (fixed pin length, 1.4 mm board); PPG -Y hole sits under P1 -> no hardware there"
+  },
+  {
+   "check": "Radar locating pin (+X/+Y hole)",
+   "measured": "D2.82 pin in D3.124 hole at (22.21,14.73), top Z 5.56",
+   "requirement": "locates 4th corner",
+   "result": "PASS",
+   "note": "lid pad r2.0 presses the board around it; corner screw kept at the outer position"
+  },
+  {
+   "check": "3x M3 screw paths clear (lid top -> insert)",
+   "measured": "0.0000 mm3 obstruction",
+   "requirement": "0",
+   "result": "PASS",
+   "note": "ISO 4762 M3x14; counterbore D6.2 to Z=15.36, head top 18.36 < lid top 18.73"
+  },
+  {
+   "check": "Shared M3 axes on radar PCB holes (drill file)",
+   "measured": "max offset 0.000 mm; D3.124 hole vs M3 3.0 -> 0.062 mm radial",
+   "requirement": "coaxial",
+   "result": "PASS",
+   "note": "stack: base nut -> base boss -> radar PCB -> lid boss -> head"
+  },
+  {
+   "check": "M3 screws vs PCB components",
+   "measured": "none within 0.2 mm",
+   "requirement": "none",
+   "result": "PASS",
+   "note": "shank D3.2 envelope from tip to head"
+  },
+  {
+   "check": "M3 thread engagement in brass insert",
+   "measured": "insert Z 1.26-4.26, screw tip Z 1.36 -> 2.90 mm thread",
+   "requirement": ">= 2.4 mm, tip inside insert",
+   "result": "PASS",
+   "note": "ISO 4762 M3x14; TA1749 insert M3 H3 OD4.2"
+  },
+  {
+   "check": "Insert pockets in base bosses",
+   "measured": "D4.0 x 3.5 mm; boss wall 2.00 mm, to outer face 2.80 mm, 0.76 mm plastic below to skin",
+   "requirement": "wall >= 1.5 mm, no nuts",
+   "result": "PASS",
+   "note": "insert top flush with PCB seat Z 4.26; heat-press from above before fitting the PCBs"
+  },
+  {
+   "check": "Screw-head seat / tool access",
+   "measured": "counterbore open to lid top: True",
+   "requirement": "open",
+   "result": "PASS",
+   "note": "hex key from top"
+  },
+  {
+   "check": "Battery 40x20x8 envelope vs lid/base",
+   "measured": "0.0000 mm3 overlap; pocket clearance 0.5 mm/side",
+   "requirement": "0",
+   "result": "PASS",
+   "note": "battery X -17.0..23.0, Y -7.0..13.0, Z 8.13..16.13; inside the lid cradle"
+  },
+  {
+   "check": "Battery vs PCB components",
+   "measured": "min 0.59 mm (J1.body)",
+   "requirement": ">= 0.5 mm",
+   "result": "PASS",
+   "note": "battery floats in the cradle, no load on parts"
+  },
+  {
+   "check": "Battery vs lid roof",
+   "measured": "0.80 mm gap above battery",
+   "requirement": "room for 1 mm foam, light pressure only",
+   "result": "PASS",
+   "note": "no screw heads, bosses or sharp features touch the pouch"
+  },
+  {
+   "check": "Battery vs screws, pin, S1 pin path",
+   "measured": "screw axes >= 5.64 mm, pin 1.73 mm (below battery), S1 hole edge 0.79 mm",
+   "requirement": "no conflicts",
+   "result": "PASS",
+   "note": "why the +X/+Y corner uses a pin: a screw there would sit 1.9 mm from the pouch"
+  },
+  {
+   "check": "Battery retention / removal",
+   "measured": "4 snap hooks, lip 0.6 mm under pouch edge; open -X end for wires",
+   "requirement": "serviceable",
+   "result": "PASS",
+   "note": "press the long walls apart slightly to release; no adhesive, no clamping"
+  },
+  {
+   "check": "J1 (JST-XH 2.54 mm, 2-pin) plug + wire bend",
+   "measured": "plug envelope overlap 0.0000 mm3; 2.27 mm above plug top (Z 15.66)",
+   "requirement": "plug fits, wires can bend",
+   "result": "PASS",
+   "note": "J1 at X -24.3..-17.6, Y -6.9..0.5; separate from P1; local 1.0 mm roof recess"
+  },
+  {
+   "check": "P1 header posts vs lid",
+   "measured": "2.89 mm above post tops (Z 14.05)",
+   "requirement": "> 0.5 mm",
+   "result": "PASS",
+   "note": "programming with the lid removed (agreed); no mating-connector space inside"
+  },
+  {
+   "check": "Spring-bar engagement",
+   "measured": "0.90 mm per side (bars 24 mm tip-to-tip in 22.20 mm gap)",
+   "requirement": "0.5 mm .. hole depth",
+   "result": "PASS",
+   "note": "round holes D1.3 x 2.0 mm, no lead-in groove (v7)"
+  },
+  {
+   "check": "22 mm watch strap on spring bars (both ends)",
+   "measured": "lug gap 22.20 mm; strap-end envelope obstruction 0.0000 mm3; bar holes open 0.0000 mm3",
+   "requirement": "strap end 21-22 mm (measured)",
+   "result": "PASS",
+   "note": "horns 3.0 mm thick, protrude 5.2 mm; bar axis 3.0 mm from side at Z=3.0; holes D1.3 x 2.0 mm; centred X=8.30 (sensor midpoint 8.46)"
+  },
+  {
+   "check": "M3 holes inside rectangular outline (no ears)",
+   "measured": "hole wall 3.10 mm, counterbore wall at top 1.10 mm, insert-hole wall 2.80 mm",
+   "requirement": "all fastening features inside the outline",
+   "result": "PASS",
+   "note": "3 M3 axes; lid/base holes from one parameter set, D3.4 clearance"
+  },
+  {
+   "check": "USB-C plug path (assembled)",
+   "measured": "0.0000 mm3 obstruction",
+   "requirement": "0",
+   "result": "PASS",
+   "note": "opening 13.2 x 7.4 mm (overmold 12.4x6.6+0.4), centre X=-13.34 Z=7.34, mouth at Y=-17.28"
+  },
+  {
+   "check": "USB-C plug vs strap horn below it",
+   "measured": "no horn under the plug",
+   "requirement": ">= 0.4 mm (no contact)",
+   "result": "PASS",
+   "note": "strap centred at X=8.30; v9 horns lowered to 4.26 mm (0.61 mm of plastic above the bar holes) so the plug clears with the radar at 3.36 mm"
+  },
+  {
+   "check": "FFC route PPG J1 -> radar J3 (keep-outs)",
+   "measured": "0.0000 mm3 obstruction",
+   "requirement": "0",
+   "result": "PASS",
+   "note": "6-pin 0.5 mm FFC (inferred); leaves the PPG toward -X (lift-notch side); channel X 0.44..4.84, to Y=18.8"
+  },
+  {
+   "check": "Assembly 1: PPG drops into base",
+   "measured": "sweep hits only the latches: True",
+   "requirement": "feasible (latch beams flex)",
+   "result": "PASS",
+   "note": "3 end + 2 radar-side latches swing aside on their beams; latch reach 0.20 (ends) / 0.28 mm (radar side)"
+  },
+  {
+   "check": "Assembly 2: radar board drops onto base rim",
+   "measured": "collision=False",
+   "requirement": "none",
+   "result": "PASS",
+   "note": "component side down; FFC then plugged into J3 from above"
+  },
+  {
+   "check": "Assembly 3: lid closes vertically",
+   "measured": "lid cavity open toward rim at every XY; final-state check above",
+   "requirement": "no undercuts",
+   "result": "PASS",
+   "note": "then 3x M3x14 from the top into the brass inserts"
+  },
+  {
+   "check": "Overall envelope",
+   "measured": "54.3 x 50.1 x 18.7 mm (incl. lugs)",
+   "requirement": "compact as practical",
+   "result": "PASS",
+   "note": "body 54.3 x 39.7; height above skin ref 18.73 mm"
+  }
+ ],
+ "backend": "meshcsg_fallback (faceted B-rep)",
+ "params": {
+  "radar_gap": 3.36,
+  "p1_tail_cut": 1.0,
+  "ppg_j1_h": 1.0,
+  "end_tab_fallback_w": 2.4,
+  "ref_board_back_z": 8.3,
+  "ppg_gap": 0.07,
+  "ppg_gap_max": 0.8,
+  "sensor_separation": 13.4,
+  "ppg_offset_y": 0.0,
+  "radar_beam_half_angle": 40.0,
+  "radar_aperture_margin": 0.5,
+  "wrist_flat_width": 18.0,
+  "wrist_radius": 0.0,
+  "skin_edge_chamfer": 1.0,
+  "wall": 2.0,
+  "body_corner_r": 4.0,
+  "floor_top_z": 1.6,
+  "lid_roof": 1.8,
+  "lid_headroom": 0.6,
+  "lid_top_chamfer": 0.6,
+  "radar_ledge_overlap": 1.0,
+  "radar_pocket_clear": 0.4,
+  "ppg_clear_x": 0.3,
+  "ppg_clear_y": 0.4,
+  "outline_ppg_clear_y": 0.4,
+  "well_clear": 0.35,
+  "well_chamfer": 0.45,
+  "clamp_interference": 0.0,
+  "clamp_pad_overlap": 0.9,
+  "clamp_pads": [],
+  "column_r": 3.8,
+  "tab_w": 3.0,
+  "tab_t": 0.8,
+  "tab_gap": 0.5,
+  "tab_side_slot": 0.5,
+  "tab_top_z": 6.0,
+  "barb_overlap": 0.2,
+  "barb_h": 0.3,
+  "barb_gap": 0.05,
+  "tab_squeeze": -0.05,
+  "latch_overlap": 0.2,
+  "latch_snug": 0.03,
+  "latch_release_deg": 45.0,
+  "latch_lead_deg": 35.0,
+  "latch_flat": 0.1,
+  "tab_root_below_rim": 0.6,
+  "tab_free_gap": 0.3,
+  "pry_notch": [
+   6.5,
+   9.5
+  ],
+  "led_well_clear_x": 0.45,
+  "led_well_clear_y": 0.4,
+  "side_clamps": [
+   -13.8,
+   13.8
+  ],
+  "side_clamp_w": 3.0,
+  "side_tower_top": 6.6,
+  "side_back_wall": 1.0,
+  "side_pad_gap": 0.05,
+  "side_hold": 0.15,
+  "ppg_turned": true,
+  "beam_len": 5.8,
+  "beam_top_extra": 0.1,
+  "beam_top_clear": 0.3,
+  "side_anchor_len": 1.5,
+  "pry_notch_out": 1.8,
+  "pry_notch_in": 0.6,
+  "pry_notch_floor_z": 0.2,
+  "tab_x_offsets": [
+   -2.6,
+   3.1
+  ],
+  "screw_clear_d": 3.4,
+  "screw_head_d": 5.5,
+  "screw_head_h": 3.0,
+  "cbore_d": 6.2,
+  "screw_length": 14.0,
+  "nut_af": 5.5,
+  "nut_m": 2.4,
+  "nut_af_clear": 0.15,
+  "nut_m_clear": 0.3,
+  "nut_z0": 2.4,
+  "nut_slot_len": 9.0,
+  "screw_edge_clear": 2.4,
+  "ear_r": 4.4,
+  "mount_style": "pcb_shared",
+  "radar_board_t": 1.4,
+  "ppg_board_t": 1.2,
+  "shared_holes": [
+   0,
+   1,
+   3
+  ],
+  "pin_holes": [
+   2
+  ],
+  "base_boss_r": 4.0,
+  "fastener_style": "insert",
+  "keep_outer_screw": false,
+  "outline_mode": "min_wall",
+  "insert_od": 4.2,
+  "insert_len": 3.0,
+  "insert_hole_d": 4.0,
+  "insert_hole_depth": 3.5,
+  "insert_chamfer": 0.4,
+  "insert_tip_margin": 0.1,
+  "lid_boss_r": 2.6,
+  "lid_boss_step_z": 12.5,
+  "pin_clear": 0.3,
+  "pin_pad_r": 2.0,
+  "ppg_peg_clear": 0.3,
+  "peg_top_below_back": 0.1,
+  "peg_cone": 0.5,
+  "shared_nut_slot_len": 14.0,
+  "battery_size": [
+   40.0,
+   20.0,
+   8.0
+  ],
+  "battery_center": [
+   3.0,
+   3.0
+  ],
+  "battery_clear": 0.5,
+  "battery_floor_gap": 0.6,
+  "battery_top_gap": 0.8,
+  "cradle_wall": 1.2,
+  "hook_depth": 0.6,
+  "hook_half_w": 1.2,
+  "hooks_pos_y": [
+   -9.0,
+   12.0
+  ],
+  "hooks_neg_y": [
+   -10.0,
+   13.0
+  ],
+  "jst_plug_h": 10.0,
+  "jst_roof_recess": 1.0,
+  "boss_margin": 4.6,
+  "hole_bottom_z": 1.3,
+  "strap_style": "lugs",
+  "strap_width": 22.0,
+  "strap_gap_clear": 0.1,
+  "horn_t": 3.0,
+  "bar_offset": 3.0,
+  "horn_tip": 2.2,
+  "horn_z": [
+   0.0,
+   4.26
+  ],
+  "bar_z": 3.0,
+  "springbar_hole_d": 1.3,
+  "springbar_hole_depth": 2.0,
+  "springbar_tip_to_tip": 24.0,
+  "bar_lead_groove": 0.0,
+  "horn_chamfer": 1.0,
+  "strap_clear": 0.4,
+  "strap_slot_w": 3.6,
+  "lug_solid": 3.2,
+  "lug_bar": 4.0,
+  "lug_t": 3.6,
+  "lug_end_wall": 1.6,
+  "lug_end_chamfer": 1.0,
+  "strap_center_x": 8.3,
+  "springbar_d": 1.1,
+  "springbar_depth": 1.2,
+  "usb_overmold_w": 12.4,
+  "usb_overmold_h": 6.6,
+  "usb_clear": 0.4,
+  "ffc_width": 3.5,
+  "ffc_clear": 0.45,
+  "ffc_channel_outer_y": 18.8,
+  "ffc_bump_min_wall": 1.0,
+  "ffc_channel_z": [
+   3.2,
+   11.4
+  ],
+  "s1_hole_d": 3.0,
+  "seg": 32,
+  "arc_seg": 8,
+  "wrist_step_deg": 2.0
+ },
+ "dims": {
+  "X": [
+   -27.165,
+   27.165
+  ],
+  "Y": [
+   -25.064999999999998,
+   25.064999999999998
+  ],
+  "Z": [
+   0.0,
+   18.734
+  ]
+ }
+}
