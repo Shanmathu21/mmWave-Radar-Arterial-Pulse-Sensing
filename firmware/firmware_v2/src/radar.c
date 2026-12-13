@@ -175,6 +175,7 @@ void radar_stop(void)
     int rc = bgt60_stop();
     g_radar.spi_owner_main = 0;
     bgt60_shifters(0);
+    g_radar.send_chirps = 0;                    /* the next start (recording) sends whole frames again */
     g_radar.stop_rc = rc;
     log_printf("RADAR stopped rc=%d reads=%lu sent=%lu late_ts=%lu queue_drop=%lu max_queue=%lu dma_err=%lu fifo_err=%lu "
                "spi_err=%lu", rc, (unsigned long)g_radar.frame_idx, (unsigned long)g_radar.frames_sent,
@@ -186,6 +187,14 @@ void radar_stop(void)
 void radar_poll(void)
 {
     if (!g_radar.running) return;
+    /* live stream: send only the first send_chirps chirps. FIFO order is chirp after chirp (DS Fig. 42 mode 3), so
+       they are the first bytes; only when one chirp is a whole number of FIFO words (samples x RX even). */
+    uint32_t n_ch = g_radar.cfg.num_chirps_per_frame, n_rx = (uint32_t)__builtin_popcount(g_radar.cfg.rx_mask);
+    uint32_t send_ch = n_ch;
+    if (g_radar.send_chirps && g_radar.send_chirps < n_ch && (g_radar.cfg.num_samples_per_chirp * n_rx) % 2u == 0u)
+        send_ch = g_radar.send_chirps;
+    uint32_t send_words = g_radar.cfg.num_samples_per_chirp * n_rx / 2u * send_ch;
+    if (send_ch == n_ch) send_words = g_radar.words;
     while (fb[r_idx % NBUF].state == 2) {       /* finished frames, oldest first */
         fbuf_t *b = &fb[r_idx % NBUF];
         radar_frame_hdr_t *h = (radar_frame_hdr_t *)b->mem;
@@ -193,10 +202,10 @@ void radar_poll(void)
         h->frame_idx = b->frame_idx;
         h->cfg_id = g_radar.cfg_id;
         h->n_samples = g_radar.cfg.num_samples_per_chirp;
-        h->n_chirps = g_radar.cfg.num_chirps_per_frame;
+        h->n_chirps = (uint16_t)send_ch;
         h->rx_mask = g_radar.cfg.rx_mask;
         h->flags = b->late ? RADAR_FLAG_LATE_TS : 0u;
-        h->words = g_radar.words;
+        h->words = send_words;
         h->fstat = 0;
         h->read_latency_us = b->t_done_us - b->t_irq_us;
         /* GSR0 error bits (DS Table 44): FOU_ERR bit3, SPI_BURST_ERR bit1, CLK_NUM_ERR bit0 */
@@ -216,7 +225,7 @@ void radar_poll(void)
             if (fs & (1u << 23)) { h->flags |= RADAR_FLAG_FIFO_OU_ERR; g_radar.fifo_errors++; }
             kick();                             /* edges that came during the FSTAT read */
         }
-        if (transport_send(PKT_RADAR, b->t_irq_us, b->mem, HDR_ROOM + 4u + g_radar.words * 3u) == 0)
+        if (transport_send(PKT_RADAR, b->t_irq_us, b->mem, HDR_ROOM + 4u + send_words * 3u) == 0)
             g_radar.frames_sent++;
         b->state = 0;
         r_idx++;

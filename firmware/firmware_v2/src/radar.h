@@ -25,6 +25,8 @@ typedef struct {
     radar_achieved_t ach;
     uint32_t words;
     uint16_t cfg_id;
+    uint16_t send_chirps;      /* 0 = whole frame to the host; N = only the first N chirps (live USB stream, CMD_STREAM).
+                                  The chip still runs the full frame; the header says n_chirps = N, words = N chirps. */
     uint32_t frame_idx, frames_sent, frames_dropped_mcu, dma_errors, fifo_errors, spi_errors, late_reads, max_queue;
     int stop_rc;
 } radar_state_t;

@@ -111,11 +111,12 @@ int main(void)
         PERF_RUN(P_USB, transport_poll());
         if (g_host_connected_event) {           /* host opened the port: say hello (sensors stay as they are) */
             g_host_connected_event = 0;
-            log_printf("APP %s %s ready (%s); commands: start [s] / stop / status / info / dump / session / tap", FW_NAME, FW_VERSION,
+            log_printf("APP %s %s ready (%s); commands: start [s] / stop / status / info / dump / session / tap / stream", FW_NAME, FW_VERSION,
                        app_recording() ? "recording" : "idle");
         }
         if (g_host_disconnected_event) {        /* v1: a running recording continues until its time or "stop" */
             g_host_disconnected_event = 0;
+            app_stream_stop("PC closed the port"); /* v2.3: the live stream does not (radar off when nobody watches) */
         }
         PERF_RUN(P_RADAR, radar_poll());
         PERF_RUN(P_PPG, ppg_poll());
