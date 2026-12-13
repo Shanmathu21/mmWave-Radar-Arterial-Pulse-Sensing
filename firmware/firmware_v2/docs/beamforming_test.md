@@ -11,7 +11,7 @@
 - **Ethics:** the wrist scan is a device check on a team member, not study data. No subject data before the ethics approval.
 - **Tools** (numpy only):
   - `host/beamform_test.py`, for recordings. Self-test: `python host/beamform_test.py --selftest` (18 checks, a few seconds).
-  - `host/beamform_live.py` with `host/beamform_live.html`, the live view. Self-test: `python host/beamform_live.py --selftest` (24 checks).
+  - `host/beamform_live.py` with `host/beamform_live.html`, the live view. Self-test: `python host/beamform_live.py --selftest` (25 checks).
 
 **v1 (2026-12-13): live placement on our board.** See *Live view on our board (v1)* below: firmware 2.3.0 streams the radar
 over USB to the PC, and positions are ranked by the beat regularity of our phase pipeline.
@@ -138,6 +138,29 @@ the other 9 were not clean (mostly irregular); the opposite side was no longer r
 **Limits:** repeating movement (walking, tremor) can pass as clean, so place the board sitting still; readings near
 0.5 flicker; 9 of 12 positions failed, either weak spots or a threshold too strict for our board (not settled). The
 filter settings are assumed until they are matched to the offline `butterworth_filter`.
+
+### v2 (2026-12-13): Polar H10 as the reference
+
+```
+python host\beamform_live.py --stream --h10
+```
+
+Wear the H10 (wet electrodes) and close the Polar apps on the phone. The laptop connects to it by itself and reconnects
+if the link drops.
+
+- **Heart-rate check:** the H10's heart rate over the same 12 s (mean of its R-R intervals) is compared with the radar
+  heart rate. A reading is **clean only if they agree within ±5 bpm**, on top of the regularity rules. This rejects
+  repeating movement (walking passed the regularity check alone). An RX that agrees with the H10 is preferred as the
+  best RX. Saved positions get an H10 column.
+- **Plots:** the H10 ECG over the last 8 s, on the same time axis as the radar waveforms (placed by the PC clock,
+  about ±0.1 s: compare the rhythm, not exact timing); heart rate, radar vs H10, over the last 2 minutes.
+- **Files** (`captures/beamform_live/`): `h10_rr_<session>.csv` (PC time, HR, R-R) and `h10_ecg_<session>.txt`
+  (Polar Sensor Logger columns).
+- The ECG needs a fresh Bluetooth pairing on every start (done by the script, as `h10_logger.py`; about 15 s).
+  `--h10-no-ecg` uses the standard heart-rate service only (no pairing, no ECG plot).
+- Checks: the laptop receives the H10 accelerometer at 201 Hz without gaps (`h10_logger.py`, 20 s) and ECG at
+  130 Hz; live on the board, radar 59.8 vs H10 61.9 bpm (clean); self-test: a 75-bpm radar pulse is clean with H10 76
+  and rejected with H10 95.
 
 ## Live view: find the position by wearing the eval kit
 
