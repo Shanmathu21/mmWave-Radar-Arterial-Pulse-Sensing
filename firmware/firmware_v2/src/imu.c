@@ -15,6 +15,7 @@
 #include "stm32h7xx_hal.h"
 #include "imu.h"
 #include "log.h"
+#include "app_config.h"
 
 #define IMU_SCL_PIN  GPIO_PIN_8
 #define IMU_SDA_PIN  GPIO_PIN_9
@@ -73,18 +74,29 @@ int imu_probe(void)
     __HAL_RCC_I2C1_RELEASE_RESET();
     bus_mode(GPIO_MODE_AF_OD, GPIO_AF4_I2C1);
     uint32_t pclk = HAL_RCC_GetPCLK1Freq();
+#if APP_IMU_I2C_KHZ == 400
+    /* 2026-12-11 fast mode, same TIMINGR construction as ppg.c: tPRESC 80 ns, SCL low 20 / high 12 tPRESC
+       (1.6 / 0.96 us >= fast-mode 1.3 / 0.6 us), SCLDEL/SDADEL codes 3/2; R7/R8 4.7k pull-ups. Blocking reads at 100 kHz
+       took ~350 ms of CPU per second at 200 Hz (PERF), the main limit on the flash write rate. */
+    uint32_t presc = (pclk + 12500000u - 1u) / 12500000u;
+    uint32_t scll = 19u, sclh = 11u, scldel = 3u, sdadel = 2u;
+#else
     uint32_t presc = (pclk + 6250000u - 1u) / 6250000u;
+    uint32_t scll = 31u, sclh = 31u, scldel = 7u, sdadel = 2u;
+#endif
     if (presc < 1) presc = 1;
     if (presc > 16) presc = 16;
     g_imu_i2c.Instance = I2C1;
-    g_imu_i2c.Init.Timing = ((presc - 1u) << 28) | (7u << 20) | (2u << 16) | (31u << 8) | 31u;
+    g_imu_i2c.Init.Timing = ((presc - 1u) << 28) | (scldel << 20) | (sdadel << 16) | (sclh << 8) | scll;
     g_imu_i2c.Init.OwnAddress1 = 0;
     g_imu_i2c.Init.AddressingMode = I2C_ADDRESSINGMODE_7BIT;
     g_imu_i2c.Init.DualAddressMode = I2C_DUALADDRESS_DISABLE;
     g_imu_i2c.Init.GeneralCallMode = I2C_GENERALCALL_DISABLE;
     g_imu_i2c.Init.NoStretchMode = I2C_NOSTRETCH_DISABLE;
     int rc = HAL_I2C_Init(&g_imu_i2c);
-    log_printf("IMU i2c1 init rc=%d pclk1=%lu TIMINGR=0x%08lX", rc, (unsigned long)pclk, (unsigned long)g_imu_i2c.Init.Timing);
+    log_printf("IMU i2c1 init rc=%d pclk1=%lu TIMINGR=0x%08lX scl~%lu Hz", rc, (unsigned long)pclk,
+               (unsigned long)g_imu_i2c.Init.Timing,
+               (unsigned long)((double)pclk / (presc * (double)(scll + 1u + sclh + 1u))));
     if (rc) return -1;
 
     char buf[120]; int n = snprintf(buf, sizeof buf, "IMU scan ACK:"), nfound = 0, ours = 0;

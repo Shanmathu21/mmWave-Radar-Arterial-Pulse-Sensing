@@ -5,9 +5,13 @@
  * Type numbers are kept from the bring-up firmware so the same host framing works. */
 enum {
     CMD_INFO       = 0x40,   /* firmware version + settings (CFG lines) + bootloader vector check */
+    CMD_PPG_CFG    = 0x41,   /* PPG settings for the next recordings (refused while recording); payload: 0 B = app_config.h
+                                defaults, 5 B "<HBBB" fr_clk_div, led_pa, adc_rge, tint (bring-up format), or 18 B
+                                "<BH15B" version 2 = all ppg_cfg_t fields (ppg.h). Answered "PPG cfg set ..." */
     CMD_BOOTLOADER = 0x42,   /* payload "DFU!": everything off, reset into the ST system bootloader (USB DFU) */
     CMD_FLASH_INFO = 0x43,   /* W25N04KV probe: JEDEC, status registers, bad-block scan + recorder counters */
-    CMD_REC_START  = 0x45,   /* payload u32 seconds (optional; 0 or absent = APP_REC_DEFAULT_S) */
+    CMD_REC_START  = 0x45,   /* payload [u32 seconds (0 = APP_REC_DEFAULT_S) [, u32 sensors REC_RADAR|REC_PPG|REC_IMU,
+                                0 = app_config.h set]] */
     CMD_REC_STOP   = 0x46,   /* end the recording early */
     CMD_FLASH_DUMP = 0x47,   /* payload u32 max pages (0 = all) [, u32 start page]: stream back as PKT_FLASH */
     CMD_STATUS     = 0x48,   /* idle / recording / flushing + counters */

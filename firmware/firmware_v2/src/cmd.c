@@ -15,6 +15,7 @@
 #include "log.h"
 #include "app.h"
 #include "flashlog.h"
+#include "ppg.h"
 #include "usbd_cdc_if.h"
 #include "usbd_core.h"
 
@@ -106,10 +107,29 @@ static void handle(uint8_t type, const uint8_t *p, uint32_t len)
         flashlog_info();
         break;
     case CMD_REC_START: {
-        uint32_t secs = 0;
+        uint32_t secs = 0, sensors = 0;
         if (len >= 4) memcpy(&secs, p, 4);
-        log_printf("CMD start %lu s (0 = default)", (unsigned long)secs);
-        app_rec_start(secs);
+        if (len >= 8) memcpy(&sensors, p + 4, 4);
+        log_printf("CMD start %lu s (0 = default) sensors 0x%lX (0 = app_config.h)", (unsigned long)secs,
+                   (unsigned long)sensors);
+        app_rec_start(secs, sensors);
+        break;
+    }
+    case CMD_PPG_CFG: {
+        ppg_cfg_t c;
+        char b[176];
+        log_printf("CMD ppg_cfg %lu B", (unsigned long)len);
+        if (app_recording()) { log_printf("PPG cfg refused: recording"); break; }
+        if (ppg_cfg_decode(p, len, &c)) {
+            log_printf("PPG cfg refused: payload %lu B (want 0, 5, or %u with version byte 2)", (unsigned long)len,
+                       PPG_CFG_V2_LEN);
+            break;
+        }
+        int bad = ppg_cfg_check(&c);
+        if (bad) { log_printf("PPG cfg refused: field %d out of range", bad); break; }
+        if (ppg_set_cfg(&c)) { log_printf("PPG cfg refused: PPG running"); break; }
+        ppg_cfg_format(b, sizeof b, &g_ppg_cfg);
+        log_printf("PPG cfg set %s spf=%d", b, ppg_samples_per_frame(&g_ppg_cfg));
         break;
     }
     case CMD_REC_STOP:

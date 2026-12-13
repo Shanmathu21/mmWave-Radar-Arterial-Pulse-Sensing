@@ -16,6 +16,7 @@ typedef struct __attribute__((packed)) {   /* PKT_RADAR payload header, 24 bytes
 
 #define RADAR_FLAG_FIFO_OU_ERR 0x01u
 #define RADAR_FLAG_SPI_ERR     0x02u
+#define RADAR_FLAG_LATE_TS     0x04u   /* IRQ edge was missed (line stuck high): timestamp = when the MCU noticed */
 
 typedef struct {
     volatile int running;
@@ -24,7 +25,7 @@ typedef struct {
     radar_achieved_t ach;
     uint32_t words;
     uint16_t cfg_id;
-    uint32_t frame_idx, frames_sent, frames_dropped_mcu, dma_errors, fifo_errors, spi_errors;
+    uint32_t frame_idx, frames_sent, frames_dropped_mcu, dma_errors, fifo_errors, spi_errors, late_reads, max_queue;
     int stop_rc;
 } radar_state_t;
 

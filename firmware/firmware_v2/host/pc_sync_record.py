@@ -648,17 +648,47 @@ def load_h10_txt(path, kind):
     return np.array(t, dtype=np.int64), np.array(v)
 
 
-def analyse(cap):
-    pings = [[int(x) for x in r] for r in _read_csv(os.path.join(cap, "timing", "board_pings.csv"))]
-    hs_path = os.path.join(cap, "timing", "handshake.json")
+def _ref_timestamps(cap):
+    """board-clock times that define the recording: radar frames, else PPG, else IMU (PPG-only sweep runs)."""
+    import glob
+    for pat in ("radar_timestamps_us.npy", os.path.join("round*", "radar_timestamps_us.npy"),
+                os.path.join("Max86174_00", "ppg_timestamps_us.npy"), os.path.join("Bmi270_00", "imu_timestamps_us.npy")):
+        hits = sorted(glob.glob(os.path.join(cap, pat)))
+        if hits:
+            return np.load(hits[0]), hits[0]
+    raise SystemExit(f"no radar / PPG / IMU timestamps in {cap}")
+
+
+def analyse(cap, src=None, board_us_start=None, margin_s=5.0):
+    """Put the H10 data on the board clock of the recording in cap.
+    src: folder with timing/ and PolarH10/raw/ when those cover more than this recording (ppg_sweep.py: one H10
+    session over many board recordings; default cap). board_us_start: the recording's "REC started" time on the
+    live board clock (Board.lines, unwrapped over the whole session) -> exact 2^32 wrap shift, clock fits from the
+    pings / H10 frames within 60 s of the recording, and the H10 output cropped to the recording +- margin_s."""
+    src = src or cap
+    rt, rt_path = _ref_timestamps(cap)
+    pings = [[int(x) for x in r] for r in _read_csv(os.path.join(src, "timing", "board_pings.csv"))]
+    hs_path = os.path.join(src, "timing", "handshake.json")
     hs = json.load(open(hs_path)) if os.path.exists(hs_path) else {}
     if hs.get("reset") and hs.get("n_start_pings"):
         pings = pings[:hs["n_start_pings"]]               # board restarted at the replug: only the start handshake
+    local = None
+    if board_us_start is not None:                        # live-clock span of this recording +- 60 s
+        local = (board_us_start - 60e6, board_us_start + float(rt[-1] - rt[0]) + 60e6)
+        near = [p for p in pings if local[0] <= p[2] <= local[1]]
+        if len(near) >= 10:
+            pings = near
     bf = fit_board(pings)
     if hs.get("n_start_pings") and not hs.get("reset"):
         bf["handshakes"] = {"start_pings": hs["n_start_pings"], "end_pings": len(pings) - hs["n_start_pings"],
                             "unplugged_s": [hs.get("t_unplug_s"), hs.get("t_replug_s")]}
-    hf = fit_h10(_read_csv(os.path.join(cap, "PolarH10", "raw", "h10_frames.csv")))
+    frames = _read_csv(os.path.join(src, "PolarH10", "raw", "h10_frames.csv"))
+    if local is not None:
+        pc_lo, pc_hi = (bf["y0"] + bf["a"] * (x - bf["x0"]) + bf["b"] for x in local)
+        near = [r for r in frames if pc_lo <= int(r[0]) <= pc_hi]
+        if len(near) >= 20:
+            frames = near
+    hf = fit_h10(frames)
 
     def pc_to_board(pc_ns):
         return bf["x0"] + ((np.asarray(pc_ns, dtype=np.int64) - bf["y0"]).astype(float) - bf["b"]) / bf["a"]
@@ -667,24 +697,30 @@ def analyse(cap):
         pc = hf["y0"] + hf["a"] * (np.asarray(h_ns, dtype=np.int64) - hf["x0"]).astype(float) + hf["b"]
         return bf["x0"] + (pc - bf["y0"] - bf["b"]) / bf["a"]
 
-    rt_path = os.path.join(cap, "radar_timestamps_us.npy")
-    if not os.path.exists(rt_path):                       # session layout: the radar is in round1_*/
-        import glob
-        rt_path = sorted(glob.glob(os.path.join(cap, "round*", "radar_timestamps_us.npy")))[0]
-    rt = np.load(rt_path)
     out = os.path.join(cap, "PolarH10")
-    te, ve = load_h10_txt(os.path.join(out, "raw", "H10_ECG.txt"), "ecg")
-    ta, va = load_h10_txt(os.path.join(out, "raw", "H10_ACC.txt"), "acc")
+    raw = os.path.join(src, "PolarH10", "raw")
+    os.makedirs(out, exist_ok=True)
+    te, ve = load_h10_txt(os.path.join(raw, "H10_ECG.txt"), "ecg")
+    ta, va = load_h10_txt(os.path.join(raw, "H10_ACC.txt"), "acc")
     be, ba = h10_to_board(te), h10_to_board(ta)
     # capture timestamps are unwrapped from the recording's first packet: same 2^32 phase as ours?
-    shift = round((np.median(be) - np.median(rt)) / 2 ** 32) * 2 ** 32
+    if board_us_start is not None:
+        shift = round((board_us_start - float(rt[0])) / 2 ** 32) * 2 ** 32
+    else:
+        shift = round((np.median(be) - np.median(rt)) / 2 ** 32) * 2 ** 32
     be, ba = be - shift, ba - shift
+    hr = _read_csv(os.path.join(raw, "h10_hr.csv"))
+    hb = pc_to_board([int(r[0]) for r in hr]) - shift if hr else np.zeros(0)
+    if src != cap:                                        # keep only this recording (+- margin) of the H10 session
+        lo, hi = rt[0] - margin_s * 1e6, rt[-1] + margin_s * 1e6
+        ke, ka = (be >= lo) & (be <= hi), (ba >= lo) & (ba <= hi)
+        be, ve, ba, va = be[ke], ve[ke], ba[ka], va[ka]
+        keep = [i for i, t in enumerate(hb) if lo <= t <= hi]
+        hr, hb = [hr[i] for i in keep], np.asarray(hb)[keep]
     np.save(os.path.join(out, "ecg.npy"), ve[:, 0].astype(np.float32))
     np.save(os.path.join(out, "ecg_timestamps_us.npy"), np.round(be).astype(np.int64))
     np.save(os.path.join(out, "acc.npy"), va.astype(np.float32))
     np.save(os.path.join(out, "acc_timestamps_us.npy"), np.round(ba).astype(np.int64))
-    hr = _read_csv(os.path.join(out, "raw", "h10_hr.csv"))
-    hb = pc_to_board([int(r[0]) for r in hr]) - shift if hr else []
     with open(os.path.join(out, "hr.csv"), "w", newline="") as f:
         f.write("board_us_arrival;hr_bpm;rr_ms\n")
         for r, t in zip(hr, hb):
@@ -698,7 +734,8 @@ def analyse(cap):
            "board_fit": bf, "h10_fit": hf, "wrap_shift_us": int(shift),
            "unobserved_constant": "fastest Bluetooth delivery latency: H10 placed this much too late (expected ~10 ms "
                                   "order, unmeasured; calibrate against a knock session for PTT/BP work)",
-           "recording_board_us": [int(rt[0]), int(rt[-1])],
+           "recording_board_us": [int(rt[0]), int(rt[-1])], "recording_reference": os.path.relpath(rt_path, cap),
+           "h10_source": os.path.relpath(src, cap) if src != cap else ".",
            "h10_ecg_samples_in_recording": int(in_rec.sum()),
            "h10_rr_in_recording": int(len(rr)),
            "h10_mean_hr_bpm_in_recording": float(60000 / rr.mean()) if len(rr) else None}

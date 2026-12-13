@@ -9,10 +9,17 @@ posture removed, so the different mounting/orientation of wrist and chest does n
   1. coarse: normalised cross-correlation of the whole board session against the whole H10 log (FFT, every lag)
   2. fine: the same within +-1 s of the coarse lag, 1 ms steps + parabolic peak, on the whole session and on 20 s
      pieces with movement (each piece gives its own lag: their spread is the precision estimate)
+  3. clock drift: a straight line lag(t) = lag0 + drift * t through the lags of the moving pieces (pieces more than
+     30 ms off the line are dropped, e.g. one locked a step period away). Used when >= 3 pieces span >= 120 s and
+     |drift| <= 300 ppm; otherwise offset only (the whole-session lag), as before.
 Quality numbers in sync_motion.json: peak correlation, second-best peak (one step period away when walking - must be
-clearly lower), lag spread of the pieces. Sitting still gives no usable peak; walking for ~1 min gives a sharp one.
+clearly lower), lag spread of the pieces, drift fit (pieces used, span, residual). Sitting still gives no usable
+peak; walking for ~1 min gives a sharp one. A static recording therefore needs a ~1 min walk at its START and at its
+END (in the IMU-only minutes): the two walks give the offset and the drift. Walking / running recordings sync on
+their own steps.
 Expected accuracy: tens of ms at best (wrist vs chest movement, sensor filter delays) - fine for HR/HRV windows,
-NOT for PTT/BP (use pc_sync_record.py on USB for those).
+NOT for ECG-to-pulse timing (use pc_sync_record.py on USB for that). Radar-to-PPG timing on the board does not
+depend on this: both are on the board clock.
 
 Writes <session>/PolarH10/ (ecg.npy uV, ecg_timestamps_us.npy, acc.npy mg, acc_timestamps_us.npy, hr.csv, raw/ copies)
 on the board clock, <session>/sync_motion.json, then runs align_streams.py (aligned/ in every round folder).
@@ -32,6 +39,11 @@ import align_streams  # noqa: E402
 FS = 100.0
 BAND = (0.8, 6.0)
 PIECE_S = 20.0
+PIECE_MIN_R = 0.4         # a moving piece counts for the precision and drift estimates from this correlation
+DRIFT_MIN_PIECES = 3
+DRIFT_MIN_SPAN_S = 120.0  # first to last piece used (board seconds)
+DRIFT_MAX_PPM = 300.0     # two crystals are within ~100 ppm; more means a bad fit
+DRIFT_OUTLIER_S = 0.030   # pieces further than this from the line are dropped (one at a time, worst first)
 
 
 def load_h10(path, ncols):
@@ -88,6 +100,43 @@ def fine(gb, xb, gh, xh, centre, half=1.0, step=0.001):
     return float(lags[i] + d * step), float(r[i]), float(np.nanmax(r[far])) if far.any() else None
 
 
+def drift_fit(pieces):
+    """Straight line lag = lag0 + drift * board_s through the moving pieces (r >= PIECE_MIN_R), dropping the worst piece
+    while it is more than DRIFT_OUTLIER_S off the line. Returns a dict; "used" False = keep the offset-only mapping."""
+    P = [p for p in pieces if p["r"] >= PIECE_MIN_R]
+    res = {"used": False, "pieces_moving": len(P), "pieces_used": 0}
+    if len(P) < DRIFT_MIN_PIECES:
+        res["why_not"] = f"{len(P)} moving pieces (need {DRIFT_MIN_PIECES})"
+        return res
+    t = np.array([0.5 * (p["board_s"][0] + p["board_s"][1]) for p in P])
+    L = np.array([p["lag_s"] for p in P])
+    keep = np.ones(len(P), bool)
+    while keep.sum() >= DRIFT_MIN_PIECES:
+        b, a = np.polyfit(t[keep], L[keep], 1)
+        r = np.abs(L - (a + b * t))
+        worst = int(np.argmax(np.where(keep, r, -1.0)))
+        if r[worst] <= DRIFT_OUTLIER_S:
+            break
+        keep[worst] = False
+    n = int(keep.sum())
+    res["pieces_used"] = n
+    res["dropped_board_s"] = [P[i]["board_s"] for i in np.flatnonzero(~keep)]
+    if n < DRIFT_MIN_PIECES:
+        res["why_not"] = f"only {n} pieces agree within {DRIFT_OUTLIER_S * 1000:.0f} ms (need {DRIFT_MIN_PIECES})"
+        return res
+    span = float(t[keep].max() - t[keep].min())
+    resid = L[keep] - (a + b * t[keep])
+    res.update({"lag0_s": float(a), "drift_ppm": float(b * 1e6), "span_s": span,
+                "residual_ms_std": float(np.std(resid) * 1000), "residual_ms_max": float(np.max(np.abs(resid)) * 1000)})
+    if span < DRIFT_MIN_SPAN_S:
+        res["why_not"] = f"moving pieces span only {span:.0f} s (need {DRIFT_MIN_SPAN_S:.0f} s: walk at the start AND the end)"
+    elif abs(b) * 1e6 > DRIFT_MAX_PPM:
+        res["why_not"] = f"drift {b * 1e6:+.0f} ppm is implausible (limit {DRIFT_MAX_PPM:.0f})"
+    else:
+        res["used"] = True
+    return res
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("session")
@@ -124,13 +173,17 @@ def main():
             continue
         L, r, r2 = fine(gb[sel], xb[sel], gh, xh, lag, half=0.5)
         pieces.append({"board_s": [float(s), float(s + PIECE_S)], "lag_s": L, "r": r, "second_r": r2})
-    good = [p["lag_s"] for p in pieces if p["r"] >= 0.4]
+    good = [p["lag_s"] for p in pieces if p["r"] >= PIECE_MIN_R]
     spread_ms = float(np.std(good) * 1000) if len(good) >= 2 else None
     ok = r_pk >= 0.4 and (r_2nd is None or r_pk - r_2nd >= 0.15)
+    dfit = drift_fit(pieces)
+    lag0, drift = (dfit["lag0_s"], dfit["drift_ppm"] * 1e-6) if dfit["used"] else (lag, 0.0)
 
-    # board_us = tb_us[0] + (h10_ns - ha_ns[0]) / 1e3 - lag * 1e6
+    # h10_s = board_s + lag0 + drift * board_s  ->  board_us = tb_us[0] + ((h10_ns - ha_ns[0]) / 1e3 - lag0 * 1e6) / (1 + drift)
+    # (drift 0 = the offset-only mapping of earlier versions)
     def to_board(ns):
-        return np.round(tb_us[0] + (np.asarray(ns, dtype=np.int64) - ha_ns[0]) / 1e3 - lag * 1e6).astype(np.int64)
+        h_us = (np.asarray(ns, dtype=np.int64) - ha_ns[0]) / 1e3
+        return np.round(tb_us[0] + (h_us - lag0 * 1e6) / (1.0 + drift)).astype(np.int64)
 
     out = os.path.join(sess, "PolarH10")
     os.makedirs(os.path.join(out, "raw"), exist_ok=True)
@@ -163,8 +216,10 @@ def main():
                 f.write(f"{t_};{hr};{rr}\n")
 
     res = {"method": "wrist IMU |a| vs H10 chest ACC |a|, band 0.8-6 Hz, normalised cross-correlation",
-           "mapping": "board_us = board_imu_t0_us + (h10_ns - h10_acc_t0_ns) / 1e3 - lag_s * 1e6",
+           "mapping": "board_us = board_imu_t0_us + ((h10_ns - h10_acc_t0_ns) / 1e3 - lag0_s * 1e6) / (1 + drift_ppm * 1e-6)",
            "board_imu_t0_us": int(tb_us[0]), "h10_acc_t0_ns": int(ha_ns[0]), "lag_s": lag,
+           "lag0_s": lag0, "drift_ppm": drift * 1e6, "clock": "offset + drift" if dfit["used"] else "offset only",
+           "drift_fit": dfit,
            "coarse_lag_s": coarse, "peak_r": r_pk, "second_peak_r": r_2nd, "pieces": pieces,
            "piece_lag_spread_ms": spread_ms, "usable": bool(ok),
            "note": "accuracy tens of ms at best; HR/HRV windows yes, PTT/BP no. HR rows: PC arrival time mapped via "
@@ -177,6 +232,11 @@ def main():
         print(f"  board {p['board_s'][0]:5.0f}-{p['board_s'][1]:5.0f} s: lag {p['lag_s']:.3f} s "
               f"({1000 * (p['lag_s'] - lag):+5.0f} ms), r {p['r']:.2f}")
     print(f"piece spread {spread_ms:.0f} ms std" if spread_ms is not None else "piece spread: too few moving pieces")
+    if dfit["used"]:
+        print(f"clock: offset + drift {dfit['drift_ppm']:+.1f} ppm from {dfit['pieces_used']} pieces over {dfit['span_s']:.0f} s "
+              f"(residual {dfit['residual_ms_std']:.0f} ms std, {dfit['residual_ms_max']:.0f} ms max)")
+    else:
+        print(f"clock: offset only - drift not corrected: {dfit['why_not']}")
     print("USABLE" if ok else "NOT RELIABLE: no clear single peak (too little shared movement?)")
     print(f"written: {out}, {os.path.join(sess, 'sync_motion.json')}")
     align_streams.align(sess)

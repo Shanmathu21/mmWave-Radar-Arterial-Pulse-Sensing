@@ -6,7 +6,8 @@
  *   PRE  (APP_TIMED_PRE_S)  : IMU only; status light 1 blink / 2 s, fast flicker in the last 10 s
  *   ROUND k=1 name=main     : radar + PPG + IMU for APP_TIMED_REC_S (status light = PPG LED, steady)
  *   POST (APP_TIMED_POST_S) : IMU only; 2 blinks / 2 s -> SESSION end -> flush -> Stop mode (LED off)
- *   The H10 sync knocks are made during PRE and POST and found by the host afterwards.
+ *   The H10 is aligned by the host afterwards from the footsteps of the ~1 min sync walks in PRE and POST and of the
+ *   activity itself (host/sync_motion.py); knocks against the H10 in PRE / POST also still work (sync_h10.py).
  *
  * Battery TAP SESSION (APP_FIELD_MODE 1, or "session" command for a bench test) - one flash recording:
  *   SESSION started -> IMU on for the whole session (taps and sync marks are in the data)
@@ -53,7 +54,6 @@ static const radar_cfg_t APP_RADAR = {
     .num_chirps_per_frame = APP_RADAR_CHIRPS, .rx_mask = APP_RADAR_RX_MASK, .tx_mask = 0x1,
     .tx_power_level = APP_RADAR_TX_POWER, .if_gain_dB = APP_RADAR_IF_GAIN_DB, .hp_cutoff_Hz = APP_RADAR_HP_CUTOFF_HZ,
     .aaf_cutoff_Hz = 500000};
-static const ppg_cfg_t APP_PPG = {APP_PPG_FR_CLK_DIV, APP_PPG_LED_PA, APP_PPG_ADC_RGE, APP_PPG_TINT};
 
 static const uint32_t ROUND_S[] = APP_ROUND_S;
 static const char *const ROUND_NAME[] = APP_ROUND_NAMES;
@@ -98,8 +98,9 @@ static void log_cfg(void)
                (unsigned long)(APP_RADAR.frame_repetition_time_s * 1e9 + 0.5), APP_RADAR.num_samples_per_chirp,
                APP_RADAR.num_chirps_per_frame, APP_RADAR.rx_mask, APP_RADAR.tx_mask, APP_RADAR.tx_power_level,
                APP_RADAR.if_gain_dB, (unsigned long)APP_RADAR.hp_cutoff_Hz, (unsigned long)APP_RADAR.aaf_cutoff_Hz);
-    log_printf("CFG ppg fr_clk_div=%u led_pa=%u adc_rge=%u tint=%u", APP_PPG.fr_clk_div, APP_PPG.led_pa,
-               APP_PPG.adc_rge, APP_PPG.tint);
+    char pb[176];                                          /* active PPG config (app_config.h or CMD_PPG_CFG) */
+    ppg_cfg_format(pb, sizeof pb, &g_ppg_cfg);
+    log_printf("CFG ppg %s spf=%d i2c_khz=%u", pb, ppg_samples_per_frame(&g_ppg_cfg), (unsigned)APP_PPG_I2C_KHZ);
     log_printf("CFG imu odr_code=%u odr_hz=%lu acc_range=%u gyr_range=%u", APP_IMU_ODR,
                (unsigned long)IMU_ODR_HZ[APP_IMU_ODR & 15u], APP_IMU_ACC_RANGE, APP_IMU_GYR_RANGE);
     log_printf("CFG field mode=%u (0 pc only, 1 tap session, 2 timed) timed_pre_s=%u timed_rec_s=%u timed_post_s=%u",
@@ -124,8 +125,9 @@ static uint32_t estimate_bps(int radar, int ppg, int imu)
         if (bgt60_cfg_generate(&APP_RADAR, 1, regs, &ach)) return 0;
         bps += (sizeof(radar_frame_hdr_t) + ach.words_per_frame * 3.0 + PKT_OVERHEAD) / ach.frame_repetition_time_s;
     }
-    if (ppg)   /* one packet per frame typically: header + 2 samples x 3 B */
-        bps += (32768.0 / APP_PPG.fr_clk_div) * (sizeof(ppg_pkt_hdr_t) + 6.0 + PKT_OVERHEAD);
+    if (ppg)   /* one packet per frame typically: header + 2 (4 with the ambient slot) samples x 3 B */
+        bps += (32768.0 / g_ppg_cfg.fr_clk_div) *
+               (sizeof(ppg_pkt_hdr_t) + 3.0 * ppg_samples_per_frame(&g_ppg_cfg) + PKT_OVERHEAD);
     if (imu)
         bps += IMU_ODR_HZ[APP_IMU_ODR & 15u] * (double)(sizeof(imu_pkt_t) + PKT_OVERHEAD);
     return (uint32_t)bps;
@@ -136,15 +138,20 @@ int app_recording(void) { return A.active || SS.st != S_OFF; }
 
 /* ======================= PC-mode recording (unchanged from v1) ======================= */
 
-int app_rec_start(uint32_t seconds)
+int app_rec_start(uint32_t seconds, uint32_t sensors)
 {
     if (SS.st != S_OFF || A.active || flashlog_recording()) { log_printf("REC refused: already recording"); return -1; }
+    if (sensors == 0u)
+        sensors = (APP_RADAR_ENABLE ? REC_RADAR : 0u) | (APP_PPG_ENABLE ? REC_PPG : 0u) | (APP_IMU_ENABLE ? REC_IMU : 0u);
+    const int want_radar = (sensors & REC_RADAR) != 0, want_ppg = (sensors & REC_PPG) != 0,
+              want_imu = (sensors & REC_IMU) != 0;
+    if (!(want_radar || want_ppg || want_imu)) { log_printf("REC refused: sensor mask 0x%lX selects none", (unsigned long)sensors); return -2; }
     if (seconds == 0) seconds = APP_REC_DEFAULT_S;
     if (seconds > APP_REC_MAX_S) {
         log_printf("REC refused: %lu s > APP_REC_MAX_S %lu s", (unsigned long)seconds, (unsigned long)APP_REC_MAX_S);
         return -2;
     }
-    uint32_t bps = estimate_bps_all();
+    uint32_t bps = estimate_bps(want_radar, want_ppg, want_imu);
     if (bps == 0) { log_printf("REC refused: radar settings invalid (see CFG radar)"); log_cfg(); return -3; }
     if (bps > APP_FLASH_MAX_BPS) {
         log_printf("REC refused: settings need ~%lu B/s, flash limit %lu B/s (lower radar frame rate/size)",
@@ -164,17 +171,22 @@ int app_rec_start(uint32_t seconds)
     log_printf("REC duration %lu s, estimated %lu B/s (%lu kB total)", (unsigned long)seconds, (unsigned long)bps,
                (unsigned long)((uint64_t)bps * seconds / 1024u));
     log_cfg();
+    log_printf("REC sensors radar=%d ppg=%d imu=%d (mask 0x%lX)", want_radar, want_ppg, want_imu, (unsigned long)sensors);
 
+    /* PPG first, but only configured (chip in shutdown): the ~100 library I2C transfers (~35 ms at 100 kHz) block
+       the main loop, so they run before the IMU is started; frames start after the IMU (ppg_run). Any I2C error or
+       register read-back mismatch fails the start, as before ("PPG config problem" names the first bad register). */
     int fail = 0;
-    if (APP_IMU_ENABLE) {
+    if (want_ppg) {
+        A.ppg_on = ppg_probe() == 0;                       /* from here ppg_stop() resets the AFE on the way out */
+        if (!A.ppg_on || ppg_configure(&g_ppg_cfg)) { log_printf("REC PPG failed to start"); fail = 1; }
+    }
+    if (want_imu && !fail) {
         A.imu_on = imu_probe() == 0 && imu_start(APP_IMU_ODR, APP_IMU_ACC_RANGE, APP_IMU_GYR_RANGE) == 0;
         if (!A.imu_on) { log_printf("REC IMU failed to start"); fail = 1; }
     }
-    if (APP_PPG_ENABLE && !fail) {
-        A.ppg_on = ppg_probe() == 0 && ppg_start(&APP_PPG) == 0;
-        if (!A.ppg_on) { log_printf("REC PPG failed to start"); fail = 1; }
-    }
-    if (APP_RADAR_ENABLE && !fail) {
+    if (want_ppg && !fail && ppg_run()) { log_printf("REC PPG failed to start"); fail = 1; }
+    if (want_radar && !fail) {
         A.radar_on = radar_start(&APP_RADAR) == 0;
         if (!A.radar_on) { log_printf("REC RADAR failed to start"); fail = 1; }
     }
@@ -232,7 +244,7 @@ static void led_pattern(uint32_t now)
         if (t + 10000u >= SS.pre_s * 1000u) led(t % 200u < 100u);
         else led(t % 2000u < 150u);
         break;
-    case S_POST: {                                          /* 2 blinks / 2 s: recording done, end knock now */
+    case S_POST: {                                          /* 2 blinks / 2 s: recording done, Omron + sync walk */
         uint32_t ph = t % 2000u;
         led(ph < 150u || (ph >= 400u && ph < 550u));
         break;
@@ -357,7 +369,7 @@ int app_session_start(int from_pc, uint32_t pre_s, uint32_t rec_s, uint32_t post
     if (!A.imu_on) { session_fail(E_FAULT, "IMU failed to start"); return -6; }
     if (SS.timed) {
         set_state(S_PRE);
-        log_printf("PRE %lu s: IMU only - make the start sync knock against the H10 now, then sit still",
+        log_printf("PRE %lu s: IMU only - sync walk (~1 min) now, then still in the start position",
                    (unsigned long)SS.pre_s);
     } else {
         imu_set_sink(tap_sink);
@@ -373,7 +385,7 @@ static void round_start(void)
     SS.led_ok = 0;                                          /* PPG measurement owns the LED now */
     set_state(S_ROUND);
     int fail = 0;
-    if (APP_PPG_ENABLE) { A.ppg_on = ppg_start(&APP_PPG) == 0; fail |= !A.ppg_on; }
+    if (APP_PPG_ENABLE) { A.ppg_on = ppg_start(&g_ppg_cfg) == 0; fail |= !A.ppg_on; }
     if (APP_RADAR_ENABLE && !fail) { A.radar_on = radar_start(&APP_RADAR) == 0; fail |= !A.radar_on; }
     if (fail) { session_fail(E_FAULT, APP_PPG_ENABLE && !A.ppg_on ? "PPG failed to start" : "radar failed to start"); return; }
     SS.t_state_ms = HAL_GetTick();                         /* duration counts from when the sensors run */
@@ -456,7 +468,7 @@ static void session_poll(void)
             round_stop("time");
             if (SS.timed) {
                 set_state(S_POST);
-                log_printf("POST %lu s: IMU only - make the end sync knock against the H10 now", (unsigned long)SS.post_s);
+                log_printf("POST %lu s: IMU only - Omron reading, then sync walk (~1 min)", (unsigned long)SS.post_s);
             } else {
                 SS.k++;
                 arm();

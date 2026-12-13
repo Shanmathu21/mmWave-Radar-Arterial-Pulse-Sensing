@@ -1,0 +1,12 @@
+# Phase 1 exit check (docs/ppg_test_plan.md): 6 runs on the bench, static target (white paper or grey card 2-3 mm
+# above the sensor), board on USB. Pass: 6 run folders, each Max86174_00/config.json "settings" = its row,
+# 0 gaps, 0 I2C errors, no "PPG config problem" in sweep.json.
+#   python host/ppg_sweep.py docs/sweeps/p1_exit_check.csv
+# Empty cells = firmware defaults (app_config.h: fr_clk_div 164, led_pa 128 = 16 mA, adc 1/1 = 8 uA, tint 3 = 117 us).
+name,seconds,fr_clk_div,led_pa,adc_rge1,adc_rge2,tint,n_exp,amb
+base,30,,,,,,,
+led_8mA,30,,64,,,,,
+adc_16uA,30,,,2,2,,,
+tint_58us,30,,,,,2,,
+nexp_code1,30,,,,,,1,
+ambient_210Hz,30,156,,,,,,1

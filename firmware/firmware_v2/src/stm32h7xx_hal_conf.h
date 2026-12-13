@@ -95,7 +95,8 @@
 // #define HAL_SRAM_MODULE_ENABLED
 // #define HAL_SWPMI_MODULE_ENABLED
 #define HAL_TIM_MODULE_ENABLED
-// #define HAL_UART_MODULE_ENABLED
+#define HAL_UART_MODULE_ENABLED   /* header only, for the max86174 library's UART_HandleTypeDef; the UART driver
+                                     (stm32h7xx_hal_uart.c) is not built - max86174_port.c stubs HAL_UART_Transmit */
 // #define HAL_USART_MODULE_ENABLED
 // #define HAL_WWDG_MODULE_ENABLED
 

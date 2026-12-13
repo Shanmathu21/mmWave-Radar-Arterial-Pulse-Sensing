@@ -5,9 +5,14 @@
  *            or until "stop", writing every packet to the W25N04KV NAND (flashlog.c) - as firmware v1.
  *   Battery: timed 1 + 8 + 1 min recording (default) or tap-started rounds (see app.c / app_config.h). */
 #define FW_NAME     "firmware_v2"
-#define FW_VERSION  "2.1.1"
+#define FW_VERSION  "2.2.0"
 
-int  app_rec_start(uint32_t seconds);   /* 0 = default duration; logs "REC ..." / "CFG ..." lines */
+/* sensors: REC_RADAR | REC_PPG | REC_IMU, 0 = the app_config.h APP_*_ENABLE set. seconds 0 = default duration.
+   Logs "REC ..." / "CFG ..." lines; the PPG runs with g_ppg_cfg (app_config.h defaults or CMD_PPG_CFG). */
+#define REC_RADAR   0x1u
+#define REC_PPG     0x2u
+#define REC_IMU     0x4u
+int  app_rec_start(uint32_t seconds, uint32_t sensors);
 void app_rec_stop(const char *reason);  /* PC recording: stop sensors + flush; session: close the session */
 int  app_recording(void);               /* 1 while a PC recording or a session is in progress */
 void app_poll(void);                    /* main loop: time limits, session state machine, flash-full handling */

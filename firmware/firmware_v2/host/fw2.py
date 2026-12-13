@@ -5,14 +5,20 @@
   python host/fw2.py status                mode, session state, recording counters, supply voltage
   python host/fw2.py info                  firmware version + compiled-in settings (CFG lines)
   python host/fw2.py start [--seconds 60]  PC recording (default 30 s; Ctrl+C = stop early; the data so far is kept)
+                       [--sensors ppg+imu]  only these sensors (radar, ppg, imu; firmware_v2 >= 2.2.0)
+  python host/fw2.py ppgcfg led_pa=64 tint=2   PPG settings for the next recordings (firmware_v2 >= 2.2.0): the
+                                           named fields, every other field = the app_config.h default (fyp_proto
+                                           PPG_CFG_FIELDS); ppgcfg --defaults = back to app_config.h. Kept until
+                                           the board resets. Several settings in a row: host/ppg_sweep.py
   python host/fw2.py stop                  end a PC recording / close a running session
   python host/fw2.py session               bench test of the battery recording over USB, every step shown live
                                            (timed mode: --pre 10 --rec 60 --post 10 for a short test; tap
                                            session mode: tap the board 3x per round, or type t + Enter)
   python host/fw2.py tap                   one virtual tap gesture for a session waiting for taps
 
-Battery (no PC at power-up), default timed mode: 1 min IMU only (start sync knock) -> 8 min radar + PPG + IMU ->
-1 min IMU only (end sync knock) -> board off. See README.md for the LED patterns and what to do on errors.
+Battery (no PC at power-up), default timed mode: 2 min IMU only (sync walk) -> 8 min radar + PPG + IMU ->
+2 min IMU only (Omron, sync walk) -> board off; then host/sync_motion.py aligns the Polar H10 from the footsteps.
+See README.md and docs/field_protocol.md for the procedure, the LED patterns and what to do on errors.
 
 Output: captures/<name><YYYYMMDD-HHMMSS>/  (RadarIfxAvian_00, Max86174_00, Bmi270_00, fyp_capture_info.json)
 for a PC recording, and for a session:
@@ -188,6 +194,10 @@ def main():
     st.add_argument("--no-wait", action="store_true")
     st.add_argument("--no-dump", action="store_true")
     st.add_argument("--name", default="rec_")
+    st.add_argument("--sensors", help="e.g. ppg+imu, radar+ppg+imu, all (default: app_config.h set)")
+    pc = sub.add_parser("ppgcfg", help="PPG settings for the next recordings")
+    pc.add_argument("fields", nargs="*", metavar="field=value")
+    pc.add_argument("--defaults", action="store_true", help="back to the app_config.h settings")
     sub.add_parser("stop")
     sub.add_parser("status")
     sub.add_parser("info")
@@ -201,6 +211,21 @@ def main():
     co = sub.add_parser("collect")
     co.add_argument("--name", default="rec_")
     a = ap.parse_args()
+    payload = b""
+    if a.cmd == "ppgcfg":
+        if a.defaults == bool(a.fields):
+            ap.error("ppgcfg: give field=value pairs, or --defaults")
+        try:
+            kv = dict(f.split("=", 1) for f in a.fields)
+            payload = b"" if a.defaults else fp.ppg_cfg_v2_payload(**kv)
+        except ValueError as e:
+            ap.error(f"ppgcfg: {e}")
+    elif a.cmd == "start":
+        try:
+            mask = fp.rec_sensor_mask(a.sensors)
+        except ValueError as e:
+            ap.error(f"start --sensors: {e}")
+        payload = struct.pack("<II", a.seconds, mask) if mask else struct.pack("<I", a.seconds)
 
     s, p = open_board()
     time.sleep(0.3)
@@ -208,6 +233,12 @@ def main():
     if a.cmd == "info":
         s.write(fp.make_cmd(fp.CMD_INFO))
         pump(s, p, "INFO bootloader", 5)
+    elif a.cmd == "ppgcfg":
+        s.write(fp.make_cmd(fp.CMD_PPG_CFG, payload))
+        line = pump(s, p, ("PPG cfg set", "PPG cfg refused", "CMD unknown"), 5, show=("CMD", "PPG cfg"))
+        if not line or not line.startswith("PPG cfg set"):
+            s.close()
+            sys.exit("not set" + (" - firmware_v2 >= 2.2.0 needed" if line and "unknown" in line else ""))
     elif a.cmd == "status":
         s.write(fp.make_cmd(fp.CMD_STATUS))
         pump(s, p, "REC state", 5)
@@ -280,7 +311,7 @@ def main():
                     print("kept on the flash")
     elif a.cmd == "start":
         print("note: starting a recording from the PC appends it to the flash (nothing is overwritten)")
-        s.write(fp.make_cmd(fp.CMD_REC_START, struct.pack("<I", a.seconds)))
+        s.write(fp.make_cmd(fp.CMD_REC_START, payload))
         line = pump(s, p, ("REC duration", "REC refused"), 10)
         if not line or line.startswith("REC refused"):
             s.close()
@@ -294,8 +325,8 @@ def main():
         t0, nxt, end = time.time(), 5, None
         try:
             while end is None and time.time() - t0 < secs + 30:
-                end = pump(s, p, "REC stopped", 0.2, show=("REC", "RADAR config", "RADAR started", "PPG started",
-                                                             "IMU started", "CMD"))
+                end = pump(s, p, "REC stopped", 0.2, show=("REC", "RADAR config", "RADAR started", "PPG config",
+                                                             "PPG started", "IMU started", "CMD", "PERF"))
                 if time.time() - t0 >= nxt and end is None:
                     print(f"  {nxt} s", flush=True)
                     nxt += 5

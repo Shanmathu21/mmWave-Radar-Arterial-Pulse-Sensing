@@ -1,0 +1,8 @@
+# W6 frame rate at the best settings (fill in the other columns from W3): 64 / 99.9 / 199.8 / 210.1 Hz.
+# Device check by team members until the ethics approval is in place - not study data.
+#   python host/ppg_sweep.py docs/sweeps/w6_frame_rate.csv --h10 --repeat 2
+name,seconds,fr_clk_div
+f64,90,512
+f100,90,328
+f200,90,164
+f210,90,156

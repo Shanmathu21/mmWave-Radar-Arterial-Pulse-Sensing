@@ -16,11 +16,12 @@
  *   PC found -> PC mode: nothing is recorded automatically; use host/fw2.py (collect / start / session ...).
  *   no PC    -> APP_FIELD_MODE:
  *   2 = TIMED (default since 2026-11-24): one flash recording per power-up, no taps needed by the firmware:
- *       PRE  APP_TIMED_PRE_S  : IMU only - fit the band, make the start sync knock against the Polar H10, sit still
- *       MAIN APP_TIMED_REC_S  : radar + PPG + IMU
- *       POST APP_TIMED_POST_S : IMU only - make the end sync knock against the H10
- *       then everything off, MCU in Stop mode. Knocks are found afterwards by the host (fw2.py / sync_h10.py), so
- *       they never fall inside the radar recording.
+ *       PRE  APP_TIMED_PRE_S  : IMU only - ~1 min sync walk, then still in the start position
+ *       MAIN APP_TIMED_REC_S  : radar + PPG + IMU (the activity: static, walk or run)
+ *       POST APP_TIMED_POST_S : IMU only - Omron reading, ~1 min sync walk
+ *       then everything off, MCU in Stop mode. The host aligns the Polar H10 afterwards by matching the footsteps of
+ *       the sync walks / the activity in the wrist IMU and the H10 accelerometer (host/sync_motion.py), so nothing
+ *       touches the device. (Knocks against the H10 in PRE/POST still work too: sync_h10.py.)
  *   1 = TAP SESSION: APP_SESSION_ROUNDS rounds, each started by a triple tap the firmware detects:
  *       ARMED 1 --3 taps--> SETTLE (APP_SETTLE_S) --> ROUND 1 --> ARMED 2 ... ROUND 3 --> ARMED end --3 taps--> off.
  *       The IMU is recorded for the whole session; the taps (knocked against the H10) are the sync marks.
@@ -28,11 +29,12 @@
  * Recordings are appended in the flash; nothing is overwritten. Erasing happens only from "fw2.py collect". */
 #define APP_FIELD_MODE           2
 #define APP_USB_DETECT_MS        5000u
-#define APP_TIMED_PRE_S          60u     /* 2026-12-11 walk tests: 60 + 120 + 20 s - 1 min after plugging the battery to
-                                            close the enclosure and get ready (2026-12-10: 20 + 120 + 20; trial
-                                            2026-11-24: 20 + 60 + 20; field default 60 + 480 + 60) */
-#define APP_TIMED_REC_S          120u
-#define APP_TIMED_POST_S         20u
+#define APP_TIMED_PRE_S          120u    /* 2026-12-11 field protocol (static / walk / run, 8 min each): 2 + 8 + 2 min;
+                                            PRE and POST hold the sync walks and the end Omron reading (docs/
+                                            field_protocol.md). Earlier: 60 + 120 + 20 (walk tests 2026-12-11),
+                                            20 + 120 + 20 (2026-12-10), 20 + 60 + 20 (trial 2026-11-24) */
+#define APP_TIMED_REC_S          480u
+#define APP_TIMED_POST_S         120u
 #define APP_SESSION_ROUNDS       3u
 #define APP_ROUND_S              {120u, 120u, 120u}            /* radar+PPG+IMU recording time of each round */
 #define APP_ROUND_NAMES          {"static", "walk", "dynamic"}  /* labels written into the data (one per round) */
@@ -84,11 +86,22 @@
  * sampling rate) matches Bahmani et al. (BGT60TR13C, "frame rate of the radar to 200 Hz", arXiv 2505.13663 Sec. 3);
  * that paper does not state its chirps per frame. Same chirp (58-63.5 GHz, 256 samples at 2 MHz) and about the same
  * radar samples per second (51 200 vs 61 440), spread evenly instead of in 8 ms bursts. Achieved: 5.000775 ms
- * (199.97 frames/s), 384 FIFO words, about 241 kB/s. */
-#define APP_RADAR_CHIRP_TIME_S   0.001          /* chirp repetition time (no effect with 1 chirp per frame) */
+ * (199.97 frames/s), 384 FIFO words, about 241 kB/s.
+ * 2026-12-11 (later): more chirps per frame, every other radar setting unchanged (host/bgt60_config.py, same
+ * generator as bgt60_cfg.c). 4 chirps (frame 5.001512 ms, 1536 FIFO words, all sensors ~0.95 MB/s) FAILED on the
+ * board: only 45 % of the radar frames reached the flash (captures/chirp4_2min_01_20261211-182736, dropped 61 MB),
+ * because the sustained write rate with PPG + IMU at 200 Hz is ~0.44 MB/s, not the ~2 MB/s behind
+ * APP_FLASH_MAX_BPS. Now 3 chirps: chirp period 999.725 us, frame 5.003413 ms (199.86 frames/s), the 3 chirps
+ * (with the 1 ms wake-up) take 3.186 ms of each frame, 1152 FIFO words, radar ~691 kB/s (all sensors ~0.72 MB/s),
+ * still above ~0.44 MB/s: expect drops until the flash writer is faster - check the 2-min test.
+ * 3 chirps on the faster writer (400 kHz I2C, multi-step flashlog, radar IRQ queue) recorded 2 min twice with
+ * 0 gaps and 0 dropped (captures/fastw2_3ch_01_20261211-185555, fastw2b_3ch_02_20261211-190040; ~353 pages/s).
+ * 2026-12-12: 4 chirps again on the faster writer (frame 5.001512 ms, 4.185 ms chirping, 1536 FIFO words,
+ * all sensors ~0.95 MB/s) - check the 2-min test. */
+#define APP_RADAR_CHIRP_TIME_S   0.001          /* chirp repetition time: 4 chirps 1 ms apart in each 5 ms frame */
 #define APP_RADAR_FRAME_TIME_S   (1.0 / 200.0)  /* frame repetition time (200 frames/s; was 1/30) */
 #define APP_RADAR_SAMPLES        256u           /* samples per chirp */
-#define APP_RADAR_CHIRPS         1u             /* chirps per frame (was 8) */
+#define APP_RADAR_CHIRPS         4u             /* chirps per frame (was 1, then 4, then 3; 8 in the GUI reference) */
 #define APP_RADAR_RX_MASK        0x7u           /* bit0 RX1, bit1 RX2, bit2 RX3 */
 #define APP_RADAR_TX_POWER       10u            /* 0..31 */
 #define APP_RADAR_IF_GAIN_DB     18u
@@ -103,8 +116,29 @@
  * oscillator ran 0.4 % fast on 2026-12-10 (64.25 fps measured), so expect about 200.6 fps. */
 #define APP_PPG_FR_CLK_DIV       164u
 #define APP_PPG_LED_PA           128u
-#define APP_PPG_ADC_RGE          1u
+#define APP_PPG_ADC_RGE          1u      /* PD1 (PPG1) */
 #define APP_PPG_TINT             3u
+/* 2026-12-11 PPG test tooling (docs/ppg_test_plan.md). These defaults give exactly the registers used before, and the
+ * host can change every field at run time with CMD_PPG_CFG (host/ppg_sweep.py, fw2.py ppgcfg); a reboot restores
+ * the values here. Field positions are from the 19-FYP-2023/max86174-stm32 library (lib/max86174-stm32). Code
+ * meanings beyond ADC range / TINT / LED current are in the datasheet tables (MEASx Configuration 1-4). */
+#define APP_PPG_ADC_RGE2         APP_PPG_ADC_RGE  /* PD2 (PPG2) ADC range 0..3 (0x22[3:2]) */
+#define APP_PPG_LED_RGE          0u      /* LED full-scale range code 0..3 (0x22[5:4]); 0 = 32 mA (0.125 mA/LSB) */
+#define APP_PPG_NEXP             0u      /* exposures averaged per sample, code 0..7 (0x21[2:0]); 0 = one */
+#define APP_PPG_DAC1             0u      /* PD1 DC offset DAC code 0..7 (0x24[2:0]) */
+#define APP_PPG_DAC2             0u      /* PD2 DC offset DAC code 0..7 (0x24[6:4]) */
+#define APP_PPG_ALC_DIS          0u      /* 1 = analog ambient light cancellation off (0x13 bit 4) */
+#define APP_PPG_FDM              0u      /* ambient method (0x22 bit 6): 0 = central difference, 1 = forward */
+#define APP_PPG_LED_SETTLE       1u      /* LED settling code 0..3 (0x23[4:3]); 1 = power-on default */
+#define APP_PPG_PD_SETTLE        1u      /* PD settling code 0..7 (0x23[7:5]); 1 = power-on default */
+#define APP_PPG_FILT             0x00u   /* PPG filter setup register 0x14, raw (0 = digital filter off) */
+#define APP_PPG_SINC3            0u      /* 0x22 bit 7 (needs a decimation filter in 0x14) */
+#define APP_PPG_AMB              0u      /* 1 = add MEAS2: direct ambient (LED off) every frame, 4 FIFO samples/frame */
+/* I2C2 clock to the MAX86174 (through the TXS0104E shifter): 100 kHz tested; 400 kHz allowed by the chip
+ * (DS p.11) but not yet checked on this board - try it on the bench and watch "i2c_errors" before using it.
+ * 2026-12-11: 400 kHz for the faster-writer test. PERF at 100 kHz: PPG reads took ~385 ms of CPU per second at 200 fps
+ * (blocking I2C), the largest single cost. Check i2c_errors in fyp_capture_info.json after each test. */
+#define APP_PPG_I2C_KHZ          400u
 
 /* ---------------- IMU: BMI270 (codes from Bosch bmi2_defs.h, BMI270_SensorAPI 41129fc) ----------------
  * ODR code (acc + gyro): 0x06 25 Hz, 0x07 50, 0x08 100, 0x09 200, 0x0A 400 Hz.
@@ -115,13 +149,16 @@
 #define APP_IMU_ODR              0x09u   /* 2026-12-11: 200 Hz (was 0x08 = 100 Hz); first use of 200 Hz on this board */
 #define APP_IMU_ACC_RANGE        1u
 #define APP_IMU_GYR_RANGE        2u
+/* I2C1 clock to the BMI270 (R7/R8 4.7k pull-ups): 100 kHz tested before 2026-12-11; 400 kHz (fast mode) for the
+ * faster-writer test - PERF at 100 kHz: IMU reads took ~350 ms of CPU per second at 200 Hz. Watch i2c_errors. */
+#define APP_IMU_I2C_KHZ          400u
 
 /* ---------------- compile-time checks ---------------- */
 _Static_assert(APP_REC_DEFAULT_S >= 1u && APP_REC_DEFAULT_S <= APP_REC_MAX_S, "APP_REC_DEFAULT_S out of range");
 _Static_assert(APP_USB_DETECT_MS >= 1000u && APP_USB_DETECT_MS <= 20000u, "APP_USB_DETECT_MS must be 1000..20000");
 _Static_assert(APP_SESSION_ROUNDS >= 1u && APP_SESSION_ROUNDS <= 9u, "APP_SESSION_ROUNDS must be 1..9");
 _Static_assert(APP_SETTLE_S <= 120u, "APP_SETTLE_S must be 0..120");
-_Static_assert(!APP_FIELD_MODE || APP_IMU_ENABLE, "battery recordings need the IMU (sync knocks)");
+_Static_assert(!APP_FIELD_MODE || APP_IMU_ENABLE, "battery recordings need the IMU (H10 sync)");
 _Static_assert(APP_FIELD_MODE <= 2u, "APP_FIELD_MODE must be 0, 1 or 2");
 _Static_assert(APP_TIMED_REC_S >= 1u && APP_TIMED_REC_S <= APP_REC_MAX_S, "APP_TIMED_REC_S out of range");
 _Static_assert(APP_TIMED_PRE_S <= 600u && APP_TIMED_POST_S <= 600u, "APP_TIMED_PRE_S / APP_TIMED_POST_S must be 0..600");
@@ -140,6 +177,13 @@ _Static_assert(APP_RADAR_SAMPLES >= 1u && APP_RADAR_CHIRPS >= 1u, "radar samples
 _Static_assert(APP_PPG_FR_CLK_DIV >= 16u && APP_PPG_FR_CLK_DIV <= 32766u, "APP_PPG_FR_CLK_DIV must be 16..32766");
 _Static_assert(APP_PPG_LED_PA <= 255u, "APP_PPG_LED_PA must be 0..255");
 _Static_assert(APP_PPG_ADC_RGE <= 3u && APP_PPG_TINT <= 3u, "APP_PPG_ADC_RGE / APP_PPG_TINT must be 0..3");
+_Static_assert(APP_PPG_ADC_RGE2 <= 3u && APP_PPG_LED_RGE <= 3u && APP_PPG_LED_SETTLE <= 3u, "PPG 2-bit field out of range");
+_Static_assert(APP_PPG_NEXP <= 7u && APP_PPG_DAC1 <= 7u && APP_PPG_DAC2 <= 7u && APP_PPG_PD_SETTLE <= 7u,
+               "PPG 3-bit field out of range");
+_Static_assert(APP_PPG_ALC_DIS <= 1u && APP_PPG_FDM <= 1u && APP_PPG_SINC3 <= 1u && APP_PPG_AMB <= 1u, "PPG flag must be 0/1");
+_Static_assert((APP_PPG_FILT & 0x40u) == 0u, "APP_PPG_FILT bit 6 is not defined");
+_Static_assert(APP_PPG_I2C_KHZ == 100u || APP_PPG_I2C_KHZ == 400u, "APP_PPG_I2C_KHZ must be 100 or 400");
+_Static_assert(APP_IMU_I2C_KHZ == 100u || APP_IMU_I2C_KHZ == 400u, "APP_IMU_I2C_KHZ must be 100 or 400");
 _Static_assert(APP_IMU_ODR >= 0x06u && APP_IMU_ODR <= 0x0Au, "APP_IMU_ODR must be 0x06 (25 Hz) .. 0x0A (400 Hz)");
 _Static_assert(APP_IMU_ACC_RANGE <= 3u, "APP_IMU_ACC_RANGE must be 0..3");
 _Static_assert(APP_IMU_GYR_RANGE <= 4u, "APP_IMU_GYR_RANGE must be 0..4");

@@ -1,0 +1,11 @@
+# B2 LED current: static target in the dark box, ADC 32 uA on both PDs so every current shares one range.
+# led_pa x 0.125 mA (led_rge 0): 4, 8, 12, 16, 24, 31.9 mA. Noise ~ sqrt(DC) = shot noise; noise ~ DC or
+# led_compb flags = LED driver / VLED headroom (H5). USB vs battery: repeat the plan on battery power.
+#   python host/ppg_sweep.py docs/sweeps/b2_led.csv --repeat 2
+name,seconds,led_pa,adc_rge1,adc_rge2
+led_4mA,60,32,3,3
+led_8mA,60,64,3,3
+led_12mA,60,96,3,3
+led_16mA,60,128,3,3
+led_24mA,60,192,3,3
+led_32mA,60,255,3,3

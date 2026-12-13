@@ -131,7 +131,7 @@ int bgt60_fifo_read_dma(const uint8_t *tx, uint8_t *rx, uint32_t nbytes, bgt60_d
 {
     /* tx = 32-bit burst command (DS §5.7, xensiv get_fifo_data: 0xFF000000 | FIFO_ADDR << 17, unbounded)
        followed by don't-care bytes; rx receives GSR0 + 3 padding bytes, then FIFO words MSB first. */
-    if (dma_state == 1 || hspi.State != HAL_SPI_STATE_READY) return -1;
+    if (dma_state == 1 || hspi.State != HAL_SPI_STATE_READY) return -2;     /* busy: nothing touched, try later */
     dma_done_cb = cb;
     dma_state = 1;
     cs(0);

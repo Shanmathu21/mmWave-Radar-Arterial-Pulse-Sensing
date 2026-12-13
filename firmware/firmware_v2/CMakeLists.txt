@@ -26,6 +26,8 @@ add_executable(fw_v2.elf
     src/bgt60_cfg.c
     src/radar.c
     src/ppg.c
+    src/max86174_port.c
+    lib/max86174-stm32/Src/max86174.c
     src/cmd.c
     src/imu.c
     src/bmi270_config.c
@@ -65,6 +67,7 @@ add_executable(fw_v2.elf
 )
 target_include_directories(fw_v2.elf PRIVATE
     src usb
+    lib/max86174-stm32/Inc
     ${TP}/cmsis-core/CMSIS/Core/Include
     ${TP}/cmsis-device-h7/Include
     ${HAL}/Inc
@@ -74,6 +77,8 @@ target_include_directories(fw_v2.elf PRIVATE
 # STM32H743VIT6 has no SMPS; board uses the internal LDO with VCAP caps C35/C36 (MCU.SchDoc).
 # Same as the reset default (PWR_CR3 LDOEN=1 read from the chip), so no supply change.
 target_compile_definitions(fw_v2.elf PRIVATE STM32H743xx USE_HAL_DRIVER USE_PWR_LDO_SUPPLY)
+# 19-FYP-2023 max86174-stm32 library (lib/max86174-stm32/FYP_CHANGES.md): our I2C transport replaces its SPI one
+target_compile_definitions(fw_v2.elf PRIVATE MAX86174_EXTERNAL_TRANSPORT "MAX86174_HAL_HEADER=\"stm32h7xx_hal.h\"")
 target_compile_options(fw_v2.elf PRIVATE -O2 -g3 -std=gnu11 -Wno-unused-parameter)
 option(FYP_DIAG_NO_PLL "Diagnostic: stay on HSI 64 MHz, no PLL / VOS change" OFF)
 if(FYP_DIAG_NO_PLL)

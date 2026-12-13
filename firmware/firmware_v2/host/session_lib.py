@@ -1,6 +1,7 @@
-"""Split one firmware-v2 battery recording (timed 1+8+1 min, or tap session) into per-round capture folders +
-session.json. Timed mode: one round "main"; the H10 sync knocks made in the PRE / POST minutes are found here
+"""Split one firmware-v2 battery recording (timed PRE + main + POST, or tap session) into per-round capture folders +
+session.json. Timed mode: one round "main"; any H10 sync knocks made in the PRE / POST phases are found here
 offline (same detector as the firmware, host/tapdetect.py) and listed in session.json -> offline_tap_gestures.
+Without knocks (sync walks, the field protocol from 2026-12-11) the H10 is aligned by host/sync_motion.py.
 
 All times are the MCU TIM2 1 MHz clock, unwrapped to 64 bit ONCE for the whole session, so session.json,
 session_imu/ and every roundN_*/ folder share one time axis (also past the 71.6-minute 32-bit wrap).
@@ -124,13 +125,19 @@ def build_session(part, out_dir, sub, stamp, extra):
     if timed:
         # sync mark per IMU-only minute: any cluster of >= 2 knocks (the firmware does not judge knocks in timed
         # mode, so "exactly 3" is not required); prefer an accepted triple, else the cluster with most knocks
+        no_knock = []
         for ph in ("pre", "post"):
             c = [g for g in gestures if g["phase"] == ph and len(g["t_us"]) >= 2]
             if c:
                 best = max(c, key=lambda g: (g["accepted"], len(g["t_us"]), max(g["peak_mg"])))
                 best["sync_candidate"] = True
             else:
-                notes.append(f"no knock cluster (>= 2 knocks) found in the {ph.upper()} minute - H10 sync has one mark less")
+                no_knock.append(ph.upper())
+        if len(no_knock) == 2:
+            notes.append("no knocks in PRE or POST (expected with sync walks): align the H10 with host/sync_motion.py")
+        elif no_knock:
+            notes.append(f"no knock cluster (>= 2 knocks) found in {no_knock[0]} - sync_h10.py has one mark less "
+                         "(sync_motion.py needs no knocks)")
         in_main = [g for g in gestures if g["phase"] == "main" and g["accepted"]]
         if in_main and rounds:
             notes.append("triple-knock-like events during the main recording at " +

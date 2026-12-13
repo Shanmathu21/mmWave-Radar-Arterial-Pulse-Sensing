@@ -3,45 +3,54 @@
 Records **raw radar (BGT60TR13C) + PPG (MAX86174A) + IMU (BMI270)** to the board's **W25N04KV flash** on one shared
 microsecond clock, like v1. New in v2:
 
-- **Timed battery recording (default, `APP_FIELD_MODE 2`):** each power-up gives **1 min IMU only → 8 min radar +
-  PPG + IMU → 1 min IMU only → off** (10 min on the battery). The H10 sync knocks are made in the two IMU-only
-  minutes, so they never fall inside the radar recording, and the host finds them afterwards.
+- **Timed battery recording (default, `APP_FIELD_MODE 2`):** each power-up gives **2 min IMU only → 8 min radar +
+  PPG + IMU → 2 min IMU only → off** (12 min on the battery). The Polar H10 is aligned afterwards by matching
+  footsteps (`sync_motion.py`): a ~1 min sync walk in each IMU-only phase, plus the steps of a walk / run itself.
+  Nothing touches the device.
 - **Tap session (optional, `APP_FIELD_MODE 1`):** 3 tap-started rounds per power-up (see the end of this file).
 - **Supply monitor:** the 3V3 rail is measured every second (VREFINT) and logged. Recording does not start on a
   low battery, and it is ended cleanly before the flash or radar fall out of spec.
 - **Host:** `fw2.py collect` builds the recording folder (same layout as before, so the pulse pipeline runs
-  unchanged) plus `session.json` (phases, sync knocks, supply log, errors); `sync_h10.py` aligns the H10.
+  unchanged) plus `session.json` (phases, supply log, errors); `sync_motion.py` aligns the H10 from the footsteps
+  (`sync_h10.py` if knocks were made instead).
 
 Firmware v1 (`../firmware_v1`) is unchanged and stays the reference.
 
-## Field procedure: timed recording (one subject = one power-up)
+## Field procedure: timed recording (one activity = one power-up)
 
-Before you start: battery charged, flash has room (`fw2.py status` shows free MB; one recording ≈ 140 MB, so
-~3 fit in an empty flash), Polar H10 logging (below), Omron ready on the **other** wrist.
+The study protocol (static / walk / run, 8 min each, per subject; session sheet) is in
+[docs/field_protocol.md](docs/field_protocol.md). Every battery plug-in gives one recording, always the same:
+
+Before each recording: battery charged; flash has room (`fw2.py status` shows free MB; one recording is about
+125 MB at the 200 Hz settings, so `collect` after every 3); a **new** Polar Sensor Logger file running (ECG + ACC);
+Omron ready on the **other** wrist.
 
 | Time | What you do | Board (green LED) |
 |---|---|---|
-| 0:00 | Polar Sensor Logger already recording. Fit the band, plug in the battery. | off for 5 s (checks for a PC), then **1 short blink every 2 s** |
-| 0:05–0:50 | Omron reading (rest, wrist at heart level), note the phone time. Then the **start sync knock**, early in the minute (before the LED starts flickering): hold still ~2 s, **knock the wristband 2–4 times against the H10 on the chest** (firm, about one per second), hold still ~2 s. Sit in position. | 1 blink / 2 s |
-| 0:50–1:00 | Keep still: the radar is about to start | **fast flicker** (last 10 s) |
-| 1:00–9:00 | **8 min recording** (radar + PPG + IMU): the activity of this recording | **steady** |
-| 9:00–10:00 | Recording done. **End sync knock** (as at the start), then Omron reading | **2 short blinks every 2 s** |
-| 10:00 | Board saves and switches off | **off** → unplug the battery, stop the H10 logging |
+| before | New H10 log running. **Omron reading 1** (seated, wrist at heart level); note the phone time. | — |
+| 0:00 | Plug in the battery. | off for 5 s (checks for a PC), then **1 short blink every 2 s** |
+| 0:10–1:10 | **Sync walk**: about 1 min of normal walking (around the room, or to the route start) | 1 blink / 2 s |
+| 1:10–2:00 | Start position, still (static: seated, forearm on the table; walk / run: standing at the start) | 1 blink / 2 s, **fast flicker** in the last 10 s |
+| 2:00–10:00 | **8 min recording** (radar + PPG + IMU): the activity. Start when the LED goes steady. | **steady** |
+| 10:00–12:00 | Static: **Omron reading 2** right away (seated), then a 1 min **sync walk**. Walk / run: walk back to the base, sit, **Omron reading 2** right away. Note the phone time. | **2 short blinks every 2 s** |
+| 12:00 | Board saves and switches off | **off** → unplug the battery, then stop the H10 log |
 
-The exact number of knocks does not matter in this mode (any cluster of 2 or more counts; bench test 2026-11-24: 3 and 6 knocks both found). A knock that is missed only removes one H10 sync mark; it never affects the recording itself. With
-only one mark, the H10 is aligned by offset alone without drift correction (fine for HR; for beat-to-beat
-comparisons, try to have both).
+Nothing touches the device: `sync_motion.py` aligns the H10 afterwards by matching the footsteps that the wrist IMU
+and the chest H10 both feel (see "Polar H10 and Omron" below). The two sync walks give it the offset and the clock
+drift; walk and run recordings also sync on their own steps. A static recording with one sync walk missed is still
+aligned, by offset only (fine for HR). Knocks against the H10 in the IMU-only phases still work (`sync_h10.py`) but
+are no longer needed.
 
 ### LED meanings (timed mode)
 
 | Green LED | Meaning |
 |---|---|
 | off, first 5 s after power-up | checking for a PC (normal) |
-| 1 short blink every 2 s | first minute: IMU only, make the start knock |
+| 1 short blink every 2 s | first 2 min: IMU only - sync walk, then start position |
 | fast flicker (5 Hz) | last 10 s before the 8-min recording starts: keep still |
-| steady | 8-min recording (radar + PPG + IMU) |
-| 2 short blinks every 2 s | last minute: IMU only, make the end knock |
-| off after ~10 min | recording finished and saved; MCU asleep: **unplug the battery** |
+| steady | 8-min recording (radar + PPG + IMU): the activity |
+| 2 short blinks every 2 s | last 2 min: IMU only - Omron reading 2, sync walk |
+| off after ~12 min | recording finished and saved; MCU asleep: **unplug the battery** |
 | very fast flicker (10 Hz), continuing | **fault** (sensor did not start, flash full or flash error) |
 | slow blink, 1 s on / 1 s off | **low battery** |
 
@@ -53,11 +62,12 @@ new recording; recordings are appended, nothing is overwritten.
 | Situation | What you see | What to do |
 |---|---|---|
 | Low battery | Slow blink 1 s on / 1 s off | Recording already ended and saved. Unplug, charge or swap the battery, then start a new recording. After 10 min of blinking the board turns off by itself. |
-| Fault | 10 Hz flicker | Saved up to that point. Unplug, wait 5 s, plug in again. If it happens again: USB-C to the PC, run `python host/fw2.py status` and `collect`, and send the output. Right after power-up it usually means the **flash is full** → `collect`. |
-| Battery unplugged / power cut | LED off | Plug in again → a new 10-min recording. `collect` marks the first one "no SESSION end"; its data up to the cut is usable. |
-| Knock forgotten or not found | (after `collect`: note "no triple knock found in the PRE/POST minute") | Nothing to redo; that recording has one H10 sync mark less. |
-| Bumped / knocked during the 8 min | (after `collect`: note with the time) | Check the radar data around that time. |
-| H10 lost connection | (phone app) | The board keeps recording. The H10 sync needs the knocks recorded by the H10 too. |
+| Fault | 10 Hz flicker | Saved up to that point. Unplug, wait 5 s, start a new H10 log, plug in again and redo the activity. Around 2:00 it means a sensor (PPG or radar) did not start. If it happens again: USB-C to the PC, run `python host/fw2.py status` and `collect`, and send the output. Right after power-up it usually means the **flash is full** → `collect`. |
+| Battery unplugged / power cut | LED off | Plug in again → a new 12-min recording. `collect` marks the first one "no SESSION end"; its data up to the cut is usable. |
+| One sync walk forgotten | (`sync_motion.py`: "clock: offset only - drift not corrected") | Nothing to redo for HR; note it on the session sheet. |
+| Both sync walks forgotten in a **static** recording | (`sync_motion.py`: "NOT RELIABLE") | The H10 cannot be aligned (nobody moved): redo that recording. |
+| Bumped during the 8 min | (note it on the session sheet) | Check the radar data around that time. |
+| H10 lost connection / log stopped | (phone app) | The board keeps recording, but `sync_motion.py` needs an H10 log that covers the whole 12 min: redo the recording. |
 
 ## Optional: tap session mode (`APP_FIELD_MODE 1`)
 
@@ -148,20 +158,27 @@ the H10 ECG is fixed at 130 Hz. Each chip keeps its own clock, so the streams ar
 + `aligned.csv`, one row per radar frame with PPG, IMU, H10 ECG and H10 ACC interpolated at that frame's time
 (linear; cubic for the 130 Hz ECG; NaN in gaps). Beat timing should still come from the native files.
 Firmware with the previous rates (30 frames/s x 8 chirps, PPG 64, IMU 100 Hz): `fw_backup_2.1.1_build20261210_walk120/`.
+Fallback for the field protocol if 2.2.0 misbehaves on the board: `fw_backup_2.1.1_build20261211_field_2_8_2/` (2.1.1 with the 200 Hz rates and the 2 + 8 + 2 min timing only; its PRE / POST log lines still say "knock").
 First 200 Hz run 2026-12-11 (`pcsync_20261211-103930`, 120 s, worn, on USB): radar 23996 frames (199.96 Hz), PPG 24072
 (200.6 Hz, all valid), IMU 24153 (201.3 Hz), 0 gaps; HR 80.1 (H10 ECG) / 81.1, 80.2 (PPG) / 80.1 bpm (radar);
 PPG upstroke 170-179 ms after the R-peak. On a desk (no skin) every PPG sample is tag 14 (light overflow) - expected.
 IMU margin is thin: 0.55 % of reads end 5-6.6 ms after their sample (no lost or repeated samples so far); a faster
 I2C bus or the BMI270 FIFO would remove that risk.
 
-**Battery, without knocks or USB:** keep the H10 logging (PC `h10_logger.py` or phone) for the whole session, walk
-for at least about a minute during it, then
+**Battery, without knocks or USB (the field protocol):** keep the H10 logging (phone or PC `h10_logger.py`) for the
+whole recording, with a ~1 min sync walk at its start and at its end (the IMU-only phases), then
 `python host/sync_motion.py captures/<session folder> --acc <..._ACC.txt> --ecg <..._ECG.txt> [--hr <..._HR.txt>]`.
 It matches the footsteps that the wrist IMU and the chest ACC both feel (|a| band-passed 0.8-6 Hz, normalised
-cross-correlation), writes `PolarH10/` on the board clock + `sync_motion.json` (peak, next-best peak, lag of each 20 s
-piece) and runs `align_streams.py`. First use 2026-12-10 (battery walk, flash recording #15, read 2026-12-11 as
-`rec_15_session_20261211-095902`): peak r 0.62 vs 0.36 one step away; the 20 s walking pieces agree within +-16 ms
-(8 ms std). Sitting still gives no usable peak. Accuracy tens of ms: HR/HRV yes, PTT/BP no.
+cross-correlation), then fits **offset + clock drift** through the lags of the moving 20 s pieces (used when at least
+3 pieces span at least 120 s, i.e. walking at both ends or throughout; otherwise offset only, and it says why). It
+writes `PolarH10/` on the board clock + `sync_motion.json` (peak, next-best peak, lag of each piece, drift fit) and
+runs `align_streams.py`. Check that it prints **USABLE** and a `clock: offset + drift` line.
+First use 2026-12-10 (battery walk, flash recording #15, read 2026-12-11 as `rec_15_session_20261211-095902`): peak
+r 0.62 vs 0.36 one step away; the 20 s walking pieces agree within +-16 ms (8 ms std). Drift fit (2026-12-11):
+synthetic 12-min recordings with an 80 ppm clock difference, sync walks at both ends: drift found within 1 ppm, H10
+time error < 1 ms (offset only: up to 55 ms); on `rec_15` (walking pieces span 80 s) it keeps the offset-only result,
+byte-identical. Sitting still gives no usable peak. Accuracy tens of ms: HR/HRV yes, ECG-to-pulse timing no
+(radar-to-PPG timing is on the board clock and does not depend on this).
 
 With knocks (battery or USB), the H10 files from either logger go to:
 
@@ -177,9 +194,10 @@ so send one real export once the H10 is set up.
 Don't align with ECG-to-pulse cross-correlation: the pulse arrives at the wrist one pulse-transit-time after the
 R-peak, so that would bias the offset by exactly the quantity of interest.
 
-**Omron (BP4350, other wrist):** readings only at rest, wrist at heart level: in the first minute and in the
-last minute (timed mode; also during the 8 min if the activity is static, since the cuff is on the other wrist). Write down the reading and the **phone time** (same phone as the
-H10 logger), so each reading can be placed on the H10 time axis and from there on the board's.
+**Omron (BP4350, other wrist):** readings seated, wrist at heart level: reading 1 just before plugging in the
+battery, reading 2 right after the 8 min (in the 2-min end phase). Set the Omron clock to the phone's time once.
+Write down each reading and its **phone time** (same phone as the H10 logger), so each reading can be placed on the
+H10 time axis and from there on the board's.
 
 ## After the session: PC
 
@@ -191,9 +209,12 @@ USB-C to the PC (battery may stay connected; the Q1/D1 power path keeps it isola
 | `python host/fw2.py dump` | same without erasing |
 | `python host/fw2.py status` | mode, session state, free flash, supply voltage |
 | `python host/fw2.py info` | firmware version and compiled-in settings |
-| `python host/fw2.py session --pre 10 --rec 60 --post 10` | **bench test** of the timed recording over USB with a live log (short times; without the options it uses `app_config.h`, i.e. 1 + 8 + 1 min). Tap session mode: knock the board on the desk, or type `t` + Enter |
+| `python host/fw2.py session --pre 10 --rec 60 --post 10` | **bench test** of the timed recording over USB with a live log (short times; without the options it uses `app_config.h`, i.e. 2 + 8 + 2 min). Tap session mode: knock the board on the desk, or type `t` + Enter |
 | `python host/fw2.py tap` | one virtual tap for a session waiting for taps (logged as virtual, not a sync mark) |
-| `python host/fw2.py start [--seconds 60]` / `stop` | PC recording, as in v1 |
+| `python host/fw2.py start [--seconds 60] [--sensors ppg+imu]` / `stop` | PC recording, as in v1; `--sensors` records only those sensors (2.2.0) |
+| `python host/fw2.py ppgcfg led_pa=64 tint=2` | PPG settings for the next recordings (2.2.0): the named fields, all others the `app_config.h` defaults; `--defaults` goes back to `app_config.h`. Held in RAM until the board resets |
+| `python host/ppg_sweep.py docs/sweeps/<plan>.csv [--h10] [--repeat 2]` | PPG test sweep (2.2.0): one recording per CSV row, then reads the flash, builds `captures/ppgsweep_*/runNN_*` and scores every run (`ppg_quality.csv`). `--dry-run` checks a plan. See [docs/ppg_test_plan.md](docs/ppg_test_plan.md) |
+| `python host/ppg_quality.py captures/<folder>` | PPG quality metrics (DC, noise, SNR, SQI, HR error vs H10, ambient) for every recording below a folder |
 | `python host/tapdetect.py captures/<session>` | replay the tap detector on a recorded session (try other thresholds with `--jerk-mg` etc.) |
 
 A timed recording becomes `rec_NN_session_<date-time>/` with `session.json`, `session_imu/` and `round1_main/`
@@ -231,6 +252,18 @@ All settings are in [`src/app_config.h`](src/app_config.h), with the allowed ran
 `APP_ROUND_S`, `APP_ROUND_NAMES`, `APP_SETTLE_S`, the timeouts, the tap thresholds (`APP_TAP_*`), the supply
 limits (`APP_VDDA_*`), and the radar/PPG/IMU settings as in v1. Out-of-range values stop the build.
 
+**PPG (2.2.0).** The MAX86174A is configured through the
+[19-FYP-2023/max86174-stm32](https://github.com/19-FYP-2023/max86174-stm32) library (MIT, vendored in
+[`lib/max86174-stm32`](lib/max86174-stm32), changes in its `FYP_CHANGES.md`) on our I2C transport
+([`src/max86174_port.c`](src/max86174_port.c): every write is read back and checked). `APP_PPG_*` are the boot
+defaults: frame rate, LED current and range, ADC range per photodiode, integration time, exposures, DC-offset DACs,
+ambient cancellation and method, settling times, filter register, SINC3, and an optional ambient-only MEAS2 slot
+(`APP_PPG_AMB`, 4 FIFO samples per frame). `fw2.py ppgcfg` / `ppg_sweep.py` change them at run time
+(`CMD_PPG_CFG`, refused while recording). With the defaults the chip gets the same registers as before 2.2.0.
+Every recording logs `PPG config <all fields>` and `PPG started ... spf= i2c_khz=`; `config.json` in `Max86174_00/`
+carries the settings, and `ppg_status.npy` the status registers of every FIFO read. `APP_PPG_I2C_KHZ 400` selects
+400 kHz I2C2 (not yet tried on the board: check SCL/SDA through the TXS0104E on a scope first).
+
 ## Build and flash
 
 ```
@@ -251,7 +284,9 @@ Then check `python host/fw2.py info` (build time, CFG lines). Used 2026-12-11 (b
 
 Third-party libraries and commits are the same as v1 (`cmsis-core` 01d1814, `cmsis-device-h7` 277b283,
 `stm32h7xx-hal-driver` 65e5c7e, `stm32-mw-usb-device` 6ca0212, `bmi270-api` 41129fc). v2 also compiles the HAL ADC
-driver (in the same HAL clone).
+driver (in the same HAL clone). 2.2.0 adds `lib/max86174-stm32` (19-FYP-2023/max86174-stm32 at e4049b00, MIT;
+only the SPI transport is compiled out, see its `FYP_CHANGES.md`) and enables the HAL UART *header* for the library's
+types (the UART driver is not built).
 
 ## Test status
 
@@ -262,4 +297,12 @@ driver (in the same HAL clone).
 | Host: tap replay (accepts 3-tap gestures, rejects 4 taps, ignores walking-like motion) | passed on synthetic IMU data |
 | Host: H10 sync (finds the marks, ignores a decoy burst, < 1 ms mapping error) | passed on synthetic H10 files |
 | Board bench session, 2.0.0 (2026-11-24, USB power) | 3/3 rounds × 120 s, 0 gaps in radar / PPG / IMU, 0 dropped bytes, radar registers match, VDDA 3294–3301 mV, closing gesture ended the session. Desk knocks: 660–2545 mg peaks. Two tap-rule problems found and fixed in 2.0.1 (rising edge counted as movement; 0.7 s gap limit too short for ~1 s knocks); replaying that session with the 2.0.1 rules accepts 3 of the 3-knock groups and rejects the 4- and 5-knock groups |
+| 2.2.0 PPG tooling (2026-12-11): firmware build (GCC 12.2.1), no warnings with `-Wall -Wextra` in the changed files | done |
+| 2.2.0: library configuration sequence vs the bring-up register table | same registers for the default and the 64 Hz bring-up settings; every new field lands in its bits, MEAS2 ambient slot included (library setters interpreted on a simulated register file - not on the chip yet) |
+| 2.2.0 host: `capture_lib` on 24 earlier recordings (6 flash dumps) | `ppg.npy`, tags, timestamps and `ppg.csv` identical to the previous version; 4-sample ambient frames parsed in both FIFO orders (synthetic) |
+| 2.2.0 host: `ppg_sweep.py` | plan checks and run order; per-run loop on a simulated board (normal, refused settings, failed start); read-back + H10 crop + scoring on a saved dump (`pcsync_20261211-103930`: same metrics as before) |
+| Field timing 2 + 8 + 2 min, sync walks instead of knocks (2026-12-11): firmware build | done |
+| `sync_motion.py` offset + drift fit | synthetic 12-min recordings (80 ppm): static with walks at both ends and a full walk find the drift within 1 ppm, H10 error < 1 ms; one walk only falls back to offset only and says why; `rec_15` output byte-identical to before |
+| **Still to do (field protocol)** | full rehearsal on a team member (device check, not study data): static, walk, run as in [docs/field_protocol.md](docs/field_protocol.md); `collect`; `sync_motion.py` USABLE with `offset + drift` on all 3; PPG saturation while running |
+| **Still to do on the board (2.2.0)** | flash 2.2.0; `fw2.py info` shows `CFG ppg ...`; run `docs/sweeps/p1_exit_check.csv` (6 runs, right settings in each `config.json`, 0 gaps, 0 I2C errors, no `PPG config problem`); check whether MEAS2 uses tags 1/7 (`frame_tag_order` in `config.json`) |
 | **Still to do on the board** | flash 2.0.1 and repeat the bench session, VDDA vs a multimeter, knocks against the H10 on the chest, a walking round on the wrist, battery run |

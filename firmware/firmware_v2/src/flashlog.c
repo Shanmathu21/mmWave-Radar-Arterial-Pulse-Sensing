@@ -21,11 +21,19 @@ static uint8_t pagebuf[W25N_PAGE_SIZE];
 static uint8_t page_bad[W25N_BLOCKS / 8];              /* blocks found bad (factory mark or E-/P-FAIL) */
 static int inited;
 
-enum { R_OFF, R_PREP, R_ERASING, R_WAITDATA, R_PROGRAMMING };
+/* Recorder state machine, run from flashlog_poll() for up to REC_BUDGET_US per main-loop pass (2026-12-11 faster
+ * writer; before, one state step per pass = 2+ passes per page, which capped the rate at ~0.45 MB/s once the
+ * blocking I2C reads of PPG + IMU at 200 Hz made each pass ~2 ms long). Per block: PREP -> ERASING (only if the
+ * block was not already erased as the previous block's guard) -> GUARD -> GUARD_ERASING (erase the next good block,
+ * now non-blocking) -> 64 x (WAITDATA -> PROGRAMMING). Same NAND layout and the same rule as before: an erased
+ * block always follows the newest data. */
+#define REC_BUDGET_US 1000u                            /* longest recorder turn per pass: IMU has no FIFO (5 ms) */
+#define NO_BLOCK      0xFFFFFFFFu
+enum { R_OFF, R_PREP, R_ERASING, R_WAITDATA, R_PROGRAMMING, R_GUARD, R_GUARD_ERASING };
 static struct {
     int state, stopping, pending_page;
     uint32_t block, page_in_block, pages, bytes, dropped, bad_skipped, erase_fail, prog_fail, t0_ms, max_ms,
-             max_prog_us, t_prog0, max_erase_us, t_erase0;
+             max_prog_us, t_prog0, max_erase_us, t_erase0, guard_block, ring_max, erases_skipped;
 } R;
 
 static struct { int active; uint32_t block, page_in_block, pages, max_pages, ecc_corr, ecc_fail, skipped; } D;
@@ -236,8 +244,16 @@ int flashlog_recording(void) { return R.state != R_OFF; }
 int flashlog_tap_begin(uint32_t total)
 {
     if (R.state == R_OFF || R.stopping == 2) return -1;
-    if (FRING_SIZE - (f_head - f_tail) < total) { R.dropped += total; return -1; }
+    uint32_t used = f_head - f_tail;
+    if (FRING_SIZE - used < total) { R.dropped += total; R.ring_max = FRING_SIZE; return -1; }
+    if (used + total > R.ring_max) R.ring_max = used + total;
     return 0;
+}
+
+void flashlog_perf(uint32_t *pages, uint32_t *dropped, uint32_t *ring_max, uint32_t *erases_skipped)
+{
+    *pages = R.pages; *dropped = R.dropped; *ring_max = R.ring_max; *erases_skipped = R.erases_skipped;
+    R.ring_max = f_head - f_tail;                          /* max fill since the previous call */
 }
 
 void flashlog_tap(const void *p, uint32_t n)
@@ -268,6 +284,7 @@ int flashlog_rec_start(uint32_t max_seconds)
     if (S.end_block >= W25N_BLOCKS) { log_printf("REC refused: flash full"); return -2; }
     w25n_set_sr1(0x00);                                    /* unprotect array (volatile) */
     memset(&R, 0, sizeof R);
+    R.guard_block = NO_BLOCK;                              /* the first block is always erased before use */
     R.block = S.end_block;                                 /* append after the stored recordings */
     f_head = f_tail = 0;
     R.max_ms = max_seconds * 1000u;
@@ -302,7 +319,13 @@ void flashlog_rec_stop(void)
     R.stopping = 2;                                        /* no more packets accepted; flush */
 }
 
-static void rec_poll(void)
+/* While the NAND is busy: keep polling (return 1) only if a full page is already waiting or we are flushing,
+ * otherwise hand the CPU back to the main loop (return 0). */
+static int busy_wait_worthwhile(void) { return (f_head - f_tail) >= W25N_PAGE_SIZE || R.stopping; }
+
+/* One state step. Returns 1 if the recorder can continue right away, 0 if it is waiting (flash busy with nothing
+ * queued, no data yet, or off). */
+static int rec_poll(void)
 {
     uint8_t s3;
     if (R.max_ms && !R.stopping && HAL_GetTick() - R.t0_ms >= R.max_ms) flashlog_rec_stop();
@@ -311,31 +334,51 @@ static void rec_poll(void)
         while (R.block < W25N_BLOCKS && (known_bad(R.block) || w25n_block_is_bad(R.block))) {
             mark_bad(R.block); R.bad_skipped++; R.block++;
         }
-        if (R.block >= W25N_BLOCKS) { log_printf("REC flash full"); R.stopping = 2; R.state = R_OFF; return; }
-        {   /* guard: erase the NEXT good block before writing into this one, so an erased block always follows the
-               newest data - the end marker survives a power cut mid-recording, and stale data from older use of the
-               chip can never be mistaken for part of a recording */
-            uint32_t g = R.block + 1u;
-            while (g < W25N_BLOCKS && (known_bad(g) || w25n_block_is_bad(g))) g++;
-            while (g < W25N_BLOCKS) {
-                w25n_block_erase_start(g);
-                if (!w25n_wait(20000, &s3) && !(s3 & W25N_EFAIL)) break;
-                R.erase_fail++; mark_bad(g); g++;
-                while (g < W25N_BLOCKS && (known_bad(g) || w25n_block_is_bad(g))) g++;
-            }
+        if (R.block >= W25N_BLOCKS) { log_printf("REC flash full"); R.stopping = 2; R.state = R_OFF; return 0; }
+        if (R.block == R.guard_block) {                    /* already erased (and checked) as the previous guard */
+            R.erases_skipped++;
+            R.state = R_GUARD;
+            return 1;
         }
         w25n_block_erase_start(R.block);
         R.t_erase0 = timebase_us();
         R.state = R_ERASING;
-        return;
-    case R_ERASING:
+        return 1;
+    case R_ERASING:                                        /* the block we are about to write */
         s3 = w25n_get_sr(W25N_SR3);
-        if (s3 & W25N_BUSY) return;
+        if (s3 & W25N_BUSY) return busy_wait_worthwhile();
         { uint32_t d = timebase_us() - R.t_erase0; if (d > R.max_erase_us) R.max_erase_us = d; }
-        if (s3 & W25N_EFAIL) { R.erase_fail++; mark_bad(R.block); R.block++; R.state = R_PREP; return; }
+        if (s3 & W25N_EFAIL) { R.erase_fail++; mark_bad(R.block); R.block++; R.state = R_PREP; return 1; }
+        R.state = R_GUARD;
+        return 1;
+    case R_GUARD: {
+        /* guard: erase the NEXT good block before writing into this one, so an erased block always follows the
+           newest data - the end marker survives a power cut mid-recording, and stale data from older use of the
+           chip can never be mistaken for part of a recording */
+        uint32_t g = R.block + 1u;
+        while (g < W25N_BLOCKS && (known_bad(g) || w25n_block_is_bad(g))) g++;
+        if (g >= W25N_BLOCKS) {                            /* last good block of the chip: nothing to guard */
+            R.guard_block = NO_BLOCK;
+            R.page_in_block = 0;
+            R.state = R_WAITDATA;
+            return 1;
+        }
+        R.guard_block = g;
+        w25n_block_erase_start(g);
+        R.t_erase0 = timebase_us();
+        R.state = R_GUARD_ERASING;
+        return 1;
+    }
+    case R_GUARD_ERASING:
+        s3 = w25n_get_sr(W25N_SR3);
+        if (s3 & W25N_BUSY) return busy_wait_worthwhile();
+        { uint32_t d = timebase_us() - R.t_erase0; if (d > R.max_erase_us) R.max_erase_us = d; }
+        if (s3 & W25N_EFAIL) {                             /* that block is bad: guard with the next good one */
+            R.erase_fail++; mark_bad(R.guard_block); R.guard_block = NO_BLOCK; R.state = R_GUARD; return 1;
+        }
         R.page_in_block = 0;
         R.state = R_WAITDATA;
-        return;
+        return 1;
     case R_WAITDATA: {
         uint32_t used = f_head - f_tail;
         if (!R.pending_page) {
@@ -346,7 +389,7 @@ static void rec_poll(void)
                 ring_take(pagebuf, used);
             } else {
                 if (R.stopping) { R.state = R_OFF; log_printf("REC stopped"); flashlog_info(); }
-                return;
+                return 0;
             }
             R.pending_page = 1;
         }
@@ -354,22 +397,22 @@ static void rec_poll(void)
         w25n_program_start(R.block * W25N_PAGES_PER_BLOCK + R.page_in_block);
         R.t_prog0 = timebase_us();
         R.state = R_PROGRAMMING;
-        return;
+        return 1;
     }
     case R_PROGRAMMING:
         s3 = w25n_get_sr(W25N_SR3);
-        if (s3 & W25N_BUSY) return;
+        if (s3 & W25N_BUSY) return busy_wait_worthwhile();
         { uint32_t d = timebase_us() - R.t_prog0; if (d > R.max_prog_us) R.max_prog_us = d; }
         if (s3 & W25N_PFAIL) {                             /* retry the same data in the next good block */
-            R.prog_fail++; mark_bad(R.block); R.block++; R.state = R_PREP; return;
+            R.prog_fail++; mark_bad(R.block); R.block++; R.state = R_PREP; return 1;
         }
         R.pending_page = 0;
         R.pages++;
         if (++R.page_in_block >= W25N_PAGES_PER_BLOCK) { R.block++; R.state = R_PREP; }
         else R.state = R_WAITDATA;
-        return;
+        return 1;
     default:
-        return;
+        return 0;
     }
 }
 
@@ -426,6 +469,9 @@ static void dump_poll(void)
 
 void flashlog_poll(void)
 {
-    if (R.state != R_OFF) rec_poll();
+    if (R.state != R_OFF) {
+        uint32_t t0 = timebase_us();
+        while (rec_poll() && R.state != R_OFF && timebase_us() - t0 < REC_BUDGET_US) { }
+    }
     if (D.active) dump_poll();
 }

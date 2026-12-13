@@ -27,3 +27,6 @@ void flashlog_tap(const void *p, uint32_t n); /* called by transport_send for ea
 int  flashlog_tap_begin(uint32_t total);      /* reserve room for a whole packet; 0 = record it */
 int  flashlog_recording(void);
 void flashlog_info(void);                     /* log recorder counters */
+/* PERF counters: pages written, bytes dropped (both since REC start), ring max fill since the previous call (bytes),
+ * block erases skipped because the block was already erased as the guard */
+void flashlog_perf(uint32_t *pages, uint32_t *dropped, uint32_t *ring_max, uint32_t *erases_skipped);

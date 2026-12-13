@@ -3,6 +3,7 @@
 Header (little-endian, 20 B): magic u32 'FYPR'=0x52505946, type u8, version u8, flags u16,
 seq u32 (per type), t_us u32 (shared MCU TIM2 1 MHz), length u32; then payload; then CRC32 (zlib) over header+payload.
 """
+import re
 import struct
 import zlib
 
@@ -173,6 +174,43 @@ def ppg_cfg_payload(led_ma=4.0, adc_ua=32, tint_us=117.1, fps=64):
     return struct.pack("<HBBB", div, led_pa, adc, tint)
 
 
+# CMD_PPG_CFG version 2 (firmware_v2 2.2.0, src/ppg.h ppg_cfg_t): every field is a register code. Order = the
+# firmware struct order; the defaults are firmware_v2 src/app_config.h APP_PPG_* (keep in step).
+PPG_CFG_FIELDS = (  # name, max code, default
+    ("fr_clk_div", 32766, 164), ("led_pa", 255, 128), ("led_rge", 3, 0), ("adc_rge1", 3, 1), ("adc_rge2", 3, 1),
+    ("tint", 3, 3), ("n_exp", 7, 0), ("dac1", 7, 0), ("dac2", 7, 0), ("alc_dis", 1, 0), ("fdm", 1, 0),
+    ("led_settle", 3, 1), ("pd_settle", 7, 1), ("filt", 255, 0), ("sinc3", 1, 0), ("amb", 1, 0))
+PPG_CFG_DEFAULTS = {n: d for n, _, d in PPG_CFG_FIELDS}
+PPG_CFG_ALIASES = {"fr_div": "fr_clk_div", "nexp": "n_exp"}   # names used in the firmware log lines
+
+
+def ppg_cfg_v2(**fields):
+    """-> full config dict (defaults + fields); raises ValueError on unknown names / out-of-range codes."""
+    c = dict(PPG_CFG_DEFAULTS)
+    for k, v in fields.items():
+        k = PPG_CFG_ALIASES.get(k, k)
+        if k not in c:
+            raise ValueError(f"unknown PPG field {k!r} (known: {', '.join(c)})")
+        c[k] = int(v, 0) if isinstance(v, str) else int(v)
+    for n, mx, _ in PPG_CFG_FIELDS:
+        lo = 16 if n == "fr_clk_div" else 0
+        if not lo <= c[n] <= mx:
+            raise ValueError(f"PPG field {n}={c[n]} out of range {lo}..{mx}")
+    if c["filt"] & 0x40:
+        raise ValueError("PPG filt bit 6 is not defined (register 0x14)")
+    return c
+
+
+def ppg_cfg_v2_payload(**fields):
+    """18 B "<BH15B": version 2, fr_clk_div, then the 15 byte fields (cmd.c CMD_PPG_CFG)."""
+    c = ppg_cfg_v2(**fields)
+    return struct.pack("<BH15B", 2, c["fr_clk_div"], *(c[n] for n, _, _ in PPG_CFG_FIELDS[1:]))
+
+
+def ppg_samples_per_frame(cfg):
+    return 4 if int(cfg.get("amb", 0)) else 2
+
+
 # ---- PKT_IMU (firmware/src/imu.h imu_pkt_t, 28 B) ----
 IMU_PKT = struct.Struct("<III6hhBBI")
 
@@ -192,3 +230,20 @@ CMD_STATUS = 0x48                    # firmware v1
 CMD_SESSION = 0x4A                   # firmware v2: start a battery session now (bench test, ends in PC mode)
 CMD_TAP = 0x4B                       # firmware v2: virtual tap gesture (bench test, logged as virtual)
 CMD_FLASH_ERASE, CMD_FLASH_ERASE_KEY = 0x49, 0x53415245   # payload <II key, end_block
+REC_RADAR, REC_PPG, REC_IMU = 0x1, 0x2, 0x4   # firmware_v2 2.2.0: CMD_REC_START payload <II seconds, sensors
+REC_SENSORS = {"radar": REC_RADAR, "ppg": REC_PPG, "imu": REC_IMU}
+
+
+def rec_sensor_mask(text):
+    """"ppg+imu", "radar,ppg,imu", "all" -> REC_* mask; "" / "default" -> 0 (= the firmware's app_config.h set)."""
+    t = (text or "").strip().lower()
+    if t in ("", "default"):
+        return 0
+    if t == "all":
+        return REC_RADAR | REC_PPG | REC_IMU
+    m = 0
+    for part in re.split(r"[+,| ]+", t):
+        if part not in REC_SENSORS:
+            raise ValueError(f"unknown sensor {part!r} (radar, ppg, imu, all, default)")
+        m |= REC_SENSORS[part]
+    return m
