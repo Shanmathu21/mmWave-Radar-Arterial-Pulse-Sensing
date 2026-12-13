@@ -1,0 +1,25 @@
+# B4 ambient light (H2): static target, ambient channel on (amb 1) in every run; ambient method CDM (fdm 0) vs
+# FDM (fdm 1) at 199.8 Hz and 210.1 Hz. Every row names its light condition, so any run order (--repeat,
+# --shuffle) asks for the right light; press Enter when it is set up. Log the lux in the conditions sheet.
+#   python host/ppg_sweep.py docs/sweeps/b4_ambient.csv
+name,seconds,fr_clk_div,fdm,amb,prompt
+dark_cdm_200,60,164,0,1,LIGHT: dark box closed
+dark_fdm_200,60,164,1,1,LIGHT: dark box closed
+dark_cdm_210,60,156,0,1,LIGHT: dark box closed
+dark_fdm_210,60,156,1,1,LIGHT: dark box closed
+ceiling_cdm_200,60,164,0,1,LIGHT: box open - room ceiling lights only
+ceiling_fdm_200,60,164,1,1,LIGHT: box open - room ceiling lights only
+ceiling_cdm_210,60,156,0,1,LIGHT: box open - room ceiling lights only
+ceiling_fdm_210,60,156,1,1,LIGHT: box open - room ceiling lights only
+lamp_cdm_200,60,164,0,1,LIGHT: box open - desk lamp over the board
+lamp_fdm_200,60,164,1,1,LIGHT: box open - desk lamp over the board
+lamp_cdm_210,60,156,0,1,LIGHT: box open - desk lamp over the board
+lamp_fdm_210,60,156,1,1,LIGHT: box open - desk lamp over the board
+torch_cdm_200,60,164,0,1,LIGHT: box open - phone torch at about 30 cm
+torch_fdm_200,60,164,1,1,LIGHT: box open - phone torch at about 30 cm
+torch_cdm_210,60,156,0,1,LIGHT: box open - phone torch at about 30 cm
+torch_fdm_210,60,156,1,1,LIGHT: box open - phone torch at about 30 cm
+daylight_cdm_200,60,164,0,1,LIGHT: box open - by the window in daylight
+daylight_fdm_200,60,164,1,1,LIGHT: box open - by the window in daylight
+daylight_cdm_210,60,156,0,1,LIGHT: box open - by the window in daylight
+daylight_fdm_210,60,156,1,1,LIGHT: box open - by the window in daylight

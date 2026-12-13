@@ -1,0 +1,18 @@
+# W3 AFE factorial at the best fitting from W2, 199.8 Hz: LED 8/16/24 mA x exposure code 0/1 x TINT 58.6/117.1 us.
+# adc 1 (8 uA) as a start: after W1, pick the ADC range per LED current that puts DC at 10-70 % FS and edit the
+# adc columns. Run it twice, the second pass reversed. Polar H10 on the chest.
+# Device check by team members until the ethics approval is in place - not study data.
+#   python host/ppg_sweep.py docs/sweeps/w3_afe.csv --h10 --repeat 2
+name,seconds,led_pa,adc_rge1,adc_rge2,n_exp,tint
+l8_e0_t2,45,64,1,1,0,2
+l8_e0_t3,45,64,1,1,0,3
+l8_e1_t2,45,64,1,1,1,2
+l8_e1_t3,45,64,1,1,1,3
+l16_e0_t2,45,128,1,1,0,2
+l16_e0_t3,45,128,1,1,0,3
+l16_e1_t2,45,128,1,1,1,2
+l16_e1_t3,45,128,1,1,1,3
+l24_e0_t2,45,192,1,1,0,2
+l24_e0_t3,45,192,1,1,0,3
+l24_e1_t2,45,192,1,1,1,2
+l24_e1_t3,45,192,1,1,1,3

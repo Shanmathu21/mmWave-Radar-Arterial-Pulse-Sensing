@@ -1,0 +1,11 @@
+# B3 radar interference (H3): static target in the dark box; radar off vs on at three PPG frame rates.
+# The radar runs with the compiled app_config.h settings (only on/off is switchable at run time).
+# fr_clk_div 512 = 64 Hz, 164 = 199.8 Hz, 156 = 210.1 Hz.
+#   python host/ppg_sweep.py docs/sweeps/b3_radar.csv --repeat 2
+name,seconds,fr_clk_div,sensors
+f64_radar_off,60,512,ppg+imu
+f64_radar_on,60,512,radar+ppg+imu
+f200_radar_off,60,164,ppg+imu
+f200_radar_on,60,164,radar+ppg+imu
+f210_radar_off,60,156,ppg+imu
+f210_radar_on,60,156,radar+ppg+imu

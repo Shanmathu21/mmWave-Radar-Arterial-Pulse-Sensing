@@ -1,0 +1,775 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Live placement — BGT60TR13C</title>
+<!-- Served by host/beamform_live.py (http://127.0.0.1:8765). Device check, not study data. -->
+<style>
+.viz-root { color-scheme: light; --surface-1:#ffffff; --page:#f9f9f9; --text-primary:#191919; --text-secondary:#666666;
+  --grid:#e7e7e7; --base:#c2c2c2; --border:rgba(11,11,11,0.10); --wash:rgba(37,125,224,0.10); --hover:rgba(11,11,11,0.05);
+  --s1:#257de0; --s2:#f47230; --s3:#00b894; --s4:#f2a600; }
+@media (prefers-color-scheme: dark) { :root:where(:not([data-theme="light"])) .viz-root { color-scheme: dark;
+  --surface-1:#191919; --page:#0b0b0b; --text-primary:#efefef; --text-secondary:#9c9c9c; --grid:#303030;
+  --base:#474747; --border:rgba(255,255,255,0.10); --wash:rgba(51,140,237,0.16); --hover:rgba(255,255,255,0.06);
+  --s1:#338ced; --s2:#e76624; --s3:#00a888; --s4:#d28e05; } }
+:root[data-theme="dark"] .viz-root { color-scheme: dark; --surface-1:#191919; --page:#0b0b0b; --text-primary:#efefef;
+  --text-secondary:#9c9c9c; --grid:#303030; --base:#474747; --border:rgba(255,255,255,0.10);
+  --wash:rgba(51,140,237,0.16); --hover:rgba(255,255,255,0.06); --s1:#338ced; --s2:#e76624; --s3:#00a888; --s4:#d28e05; }
+body.viz-root { margin:0; background:var(--page); color:var(--text-primary);
+  font-family:system-ui,-apple-system,"Segoe UI",sans-serif; font-size:14px; line-height:1.45; }
+main { max-width:1180px; margin:0 auto; padding:16px 16px 48px; }
+h1 { font-size:20px; font-weight:600; margin:0 0 2px; }
+h3 { font-size:14px; font-weight:600; margin:0 0 6px; }
+.sub, .cap { color:var(--text-secondary); font-size:12px; }
+.cap { margin-top:6px; }
+.status { display:flex; flex-wrap:wrap; gap:4px 16px; margin-top:6px; font-size:13px; font-variant-numeric:tabular-nums; }
+.status b { font-weight:600; }
+.card { background:var(--surface-1); border:1px solid var(--border); border-radius:8px; padding:12px 14px; margin:10px 0; }
+.grid2 { display:grid; grid-template-columns:repeat(auto-fit, minmax(440px, 1fr)); gap:0 12px; }
+.controls { display:flex; flex-wrap:wrap; align-items:center; gap:8px 14px; position:sticky; top:0; z-index:5; }
+.controls span { display:inline-flex; align-items:center; gap:6px; }
+button, input, .btn { font:inherit; font-size:13px; color:var(--text-primary); background:var(--surface-1);
+  border:1px solid var(--base); border-radius:6px; padding:5px 10px; }
+button { cursor:pointer; } button:hover, .btn:hover { background:var(--hover); }
+button.primary { border-color:var(--text-primary); font-weight:600; }
+button:disabled { opacity:.5; cursor:default; }
+input { width:180px; } input[type=number] { width:64px; }
+.btn { text-decoration:none; }
+.seg { display:inline-flex; } .seg button { border-radius:0; } .seg button:first-child { border-radius:6px 0 0 6px; }
+.seg button:last-child { border-radius:0 6px 6px 0; border-left:none; }
+.seg button.on { background:var(--text-primary); color:var(--surface-1); border-color:var(--text-primary); }
+kbd { font-family:inherit; font-size:11px; color:var(--text-secondary); border:1px solid var(--base); border-radius:3px; padding:0 4px; margin-left:4px; }
+.msg { min-height:20px; font-size:13px; margin:0 2px; }
+.msg.err { font-weight:600; }
+.hero { display:flex; align-items:baseline; gap:10px; font-variant-numeric:tabular-nums; }
+.hero .num { font-size:46px; font-weight:600; line-height:1.05; }
+.hero .unit { font-size:18px; color:var(--text-secondary); }
+.hero .side { color:var(--text-secondary); font-size:13px; }
+.readout { font-variant-numeric:tabular-nums; margin:6px 0 0; }
+.readout div { margin:2px 0; }
+.progress { height:6px; border-radius:3px; background:var(--grid); overflow:hidden; margin:10px 0 4px; max-width:360px; }
+.progress div { height:100%; background:var(--text-secondary); }
+table { border-collapse:collapse; font-variant-numeric:tabular-nums; }
+.tbl { font-size:12px; width:100%; } .tbl th, .tbl td { padding:3px 7px; border-bottom:1px solid var(--grid); text-align:right; }
+.tbl th { color:var(--text-secondary); font-weight:500; } .tbl td.l, .tbl th.l { text-align:left; }
+.tbl tr.best td { font-weight:600; }
+.kv th { text-align:left; font-weight:500; color:var(--text-secondary); padding:3px 14px 3px 0; vertical-align:top; white-space:nowrap; }
+.kv td { padding:3px 0; }
+.legend { display:flex; flex-wrap:wrap; gap:4px 14px; font-size:12px; color:var(--text-secondary); margin:2px 0 4px; }
+.lkey { display:inline-block; width:16px; border-top:2px solid; vertical-align:middle; margin-right:6px; }
+.wait { color:var(--text-secondary); font-size:13px; padding:24px 0; text-align:center; }
+svg { display:block; overflow:visible; }
+svg text { fill:var(--text-secondary); font-size:11px; font-family:inherit; }
+svg text.val { fill:var(--text-primary); font-variant-numeric:tabular-nums; }
+svg .grid { stroke:var(--grid); stroke-width:1; fill:none; } svg .base { stroke:var(--base); stroke-width:1; fill:none; }
+svg .ref { stroke:var(--text-secondary); stroke-width:1; opacity:.7; } svg .band { fill:var(--wash); }
+svg .ser { fill:none; stroke-width:2; stroke-linejoin:round; stroke-linecap:round; }
+svg .dot { stroke:var(--surface-1); stroke-width:2; } svg .cross { stroke:var(--text-secondary); stroke-width:1; }
+svg .now { fill:var(--text-primary); stroke:var(--surface-1); stroke-width:2; }
+svg .trail { fill:var(--text-secondary); }
+svg .mk { fill:var(--surface-1); stroke:var(--text-secondary); stroke-width:1.5; }
+.tip { position:fixed; display:none; pointer-events:none; z-index:10; background:var(--surface-1); color:var(--text-primary);
+  border:1px solid var(--border); border-radius:6px; padding:6px 9px; font-size:12px; box-shadow:0 2px 10px rgba(0,0,0,.18); }
+.tip-h { color:var(--text-secondary); margin-bottom:3px; } .tip-r { display:flex; align-items:center; gap:6px; white-space:nowrap; }
+.tkey { display:inline-block; width:12px; height:2px; } .tlab { color:var(--text-secondary); }
+details summary { cursor:pointer; font-weight:600; }
+ol { margin:6px 0; padding-left:22px; } li { margin:3px 0; }
+[hidden] { display:none !important; }
+</style></head>
+<body class="viz-root"><main>
+<h1>Live placement — BGT60TR13C</h1>
+<div class="sub" id="src">connecting to beamform_live.py…</div>
+<div class="status" id="status"></div>
+
+<div class="card controls">
+  <div class="seg" role="group" aria-label="Mode">
+    <button id="m-wrist" class="on" type="button">Wrist</button><button id="m-refl" type="button">Reflector calibration</button>
+  </div>
+  <span class="only-wrist"><input id="label" placeholder="label, e.g. P3 radial" maxlength="40" aria-label="Mark label">
+    <button id="b-mark" class="primary" type="button">Mark<kbd>M</kbd></button>
+    <button id="b-reset" type="button">Restart window<kbd>R</kbd></button></span>
+  <span><input id="rec-s" type="number" value="60" min="1" max="600" step="1" aria-label="Record seconds">s
+    <input id="rec-name" placeholder="name, e.g. evk_best" maxlength="40" aria-label="Recording name">
+    <button id="b-rec" type="button">Record</button></span>
+  <a class="btn" id="b-csv" href="/marks.csv">Marks CSV</a>
+</div>
+<div class="msg" id="msg" role="status" aria-live="polite"></div>
+
+<section id="v-wrist">
+  <div class="grid2">
+    <div class="card"><h3>Pulse direction (best bin)</h3><div id="dir-hero"></div><div id="target"></div><div class="readout" id="angles"></div>
+      <div class="cap">The dot is where the pulsating return comes from, as sin(angle) on pair A (RX1–RX3) and
+        pair B (RX2–RX3). Grey dots show the last 30 s, and open circles are your marks. The shaded disc is the paper's ±10° rule,
+        which only means something after the reflector calibration. At the wrist (about 3 mm) the bin-1 angle is
+        distorted by the chip's real-valued IF. Use it to compare positions.</div></div>
+    <div class="card"><h3>Pulse waveform of the beam, last 8 s</h3><div id="c-disp"></div><div class="readout" id="disp-r"></div>
+      <div class="cap">Band-pass 0.75–5 Hz, then projected onto the main I/Q axis, in ADC units (LSB); no circle fit, so no µm.
+        A clean, regular beat-to-beat shape means a good position. The heart rate is rough over a short window.</div></div>
+  </div>
+  <div class="card"><h3>Pulse direction, last 2 minutes</h3><div id="c-dir"></div>
+    <div class="cap">Angle on each pair from each <span class="win">12</span>-s window; vertical lines are marks. A flat line means a
+      steady direction; a jump after you move the kit shows the move changed where the pulse comes from. Gaps are windows
+      with a weak pulse (score under 6 dB) or low coherence (under 0.5), where the angle means little.</div></div>
+  <details class="card" id="more"><summary>More: pulse score, range bins, marks, diagnostics</summary>
+  <div class="grid2">
+    <div class="card"><h3>Pulse score</h3><div id="score"></div><div id="bars"></div>
+      <div class="cap">Pulse-band SNR: mean PSD in 0.75–5 Hz over mean PSD in the <span class="nb">noise</span> band, in dB.
+        The beam is the max-SNR combination of RX1–RX3, fitted on one half of the window and scored on the other.
+        On the table with nothing in front, expect about 0 dB.</div></div>
+    <div class="card"><h3>Pulse score, last 2 minutes</h3><div id="c-hist"></div>
+      <div class="cap">Each point is the window ending then (the last <span class="win">12</span> s). Vertical lines are marks.</div></div>
+  </div>
+  <div class="grid2">
+    <div class="card"><h3>Static level by range bin</h3><div id="c-prof"></div>
+      <div class="cap">Time-averaged level per antenna, bins of <span class="bincm">2.7</span> cm. It includes the board's
+        own TX→RX leakage near bin 0. The vertical line marks the best bin.</div></div>
+    <div class="card"><h3>Range bins</h3><table class="tbl" id="t-scan"></table>
+      <div class="cap">SNR in dB. "beam cv" is the cross-validated max-SNR beam. Pulse angles are in degrees with their coherence (1 = one clear
+        direction). Raw is the paper's method on all samples, where the static return dominates.</div></div>
+  </div>
+  <div class="card"><h3>Marked positions</h3><table class="tbl" id="t-marks"></table><div class="cap" id="marks-cap"></div></div>
+  <div class="card"><h3>Diagnostics</h3><table class="kv" id="t-diag"></table></div>
+  </details>
+</section>
+
+<section id="v-refl" hidden>
+  <div class="grid2">
+    <div class="card"><h3>Reflector</h3><div id="refl"></div>
+      <p><button id="b-cal" class="primary" type="button">Save as 0° calibration</button></p>
+      <div class="cap">Put a flat metal plate (or a phone) about 35 cm straight in front of the radar (0°), with nothing else near it.
+        Keep everything still. When the phase spread is small (under about 2°) and no note is shown, save. Then move the plate about 20 cm sideways
+        (about 30°): the angle after calibration should read about ±30° on one pair and about 0° on the other. That tells you which
+        pair is horizontal and which way is plus.</div></div>
+    <div class="card"><h3>Static level by range bin (last 4 s)</h3><div id="c-rprof"></div>
+      <div class="cap">Relative to the strongest bin in the search range (shaded).</div></div>
+  </div>
+</section>
+
+<details class="card"><summary>How to use (device check, not study data)</summary>
+<ol>
+  <li><b>Table check (1 min).</b> Radar facing up, nothing above it. The pulse score should be near 0 dB. Note the
+    diagnostics (chirp averaging, frame-level noise) for this setting.</li>
+  <li><b>Reflector calibration (optional, for real angles).</b> Click “Reflector calibration”, place the plate at 0°, and click
+    “Save as 0° calibration”. Then check ±30°.</li>
+  <li><b>Wrist.</b> Seated, forearm resting on the table, palm up. Place the radar over the radial artery (thumb side of the
+    inner wrist, where you feel the pulse) with a 3 mm spacer and a strap. Hold still. After each move press <b>R</b> and wait
+    about 12 s, then press <b>M</b> with a label. Move in small steps (2–3 mm, a little tilt).</li>
+  <li><b>Choose.</b> Take the highest pulse score that holds steady, with coherence above about 0.8 and the dot near the centre.
+    Record 60 s there. The command to analyse it offline appears above.</li>
+</ol>
+</details>
+</main>
+<script>
+(function () {
+  'use strict';
+  const NS = 'http://www.w3.org/2000/svg';
+  const C = ['var(--s1)', 'var(--s2)', 'var(--s3)', 'var(--s4)'];   // RX1, RX2, RX3, beam: colour follows the entity
+  const RX = ['RX1', 'RX2', 'RX3'];
+  const $ = id => document.getElementById(id);
+  const tip = document.createElement('div');
+  tip.className = 'tip';
+  document.body.appendChild(tip);
+  let tipT = 0;
+
+  function el(tag, attrs, parent) {
+    const e = document.createElementNS(NS, tag);
+    for (const k in attrs) e.setAttribute(k, attrs[k]);
+    if (parent) parent.appendChild(e);
+    return e;
+  }
+  function txt(parent, x, y, s, anchor, cls) {
+    const t = el('text', {x: x, y: y, 'text-anchor': anchor || 'middle'}, parent);
+    if (cls) t.setAttribute('class', cls);
+    t.textContent = s;
+    return t;
+  }
+  function ok(v) { return v !== null && v !== undefined && isFinite(v); }
+  function fmt(v, d, signed) {
+    if (!ok(v)) return '–';
+    const s = Math.abs(v).toFixed(d);
+    return (v < 0 && +s !== 0 ? '−' : (signed && +s !== 0 ? '+' : '')) + s;
+  }
+  function ticks(lo, hi, n) {
+    const span = hi - lo;
+    if (!(span > 0)) return [lo];
+    const raw = span / n, mag = Math.pow(10, Math.floor(Math.log10(raw))), e = raw / mag;
+    const step = (e >= 7.5 ? 10 : e >= 3.5 ? 5 : e >= 1.5 ? 2 : 1) * mag;
+    const out = [];
+    for (let k = Math.ceil(lo / step - 1e-9); k * step <= hi + step * 1e-9; k++) out.push(+(k * step).toFixed(10));
+    return out;
+  }
+  function niceRange(lo, hi, n) {
+    const t = ticks(lo, hi, n), step = t.length > 1 ? t[1] - t[0] : 1;
+    return [Math.floor(lo / step + 1e-9) * step, Math.ceil(hi / step - 1e-9) * step];
+  }
+  function showTip(ev, head, rows) {
+    tip.replaceChildren();
+    const h = document.createElement('div');
+    h.className = 'tip-h';
+    h.textContent = head;
+    tip.appendChild(h);
+    for (const r of rows) {
+      const row = document.createElement('div');
+      row.className = 'tip-r';
+      if (r.color) {
+        const k = document.createElement('span');
+        k.className = 'tkey';
+        k.style.background = r.color;
+        row.appendChild(k);
+      }
+      const b = document.createElement('b');
+      b.textContent = r.value;
+      row.appendChild(b);
+      const s = document.createElement('span');
+      s.className = 'tlab';
+      s.textContent = r.label;
+      row.appendChild(s);
+      tip.appendChild(row);
+    }
+    tip.style.display = 'block';
+    const w = tip.offsetWidth, hh = tip.offsetHeight;
+    let x = ev.clientX + 14, y = ev.clientY + 14;
+    if (x + w > window.innerWidth - 8) x = ev.clientX - w - 14;
+    if (y + hh > window.innerHeight - 8) y = ev.clientY - hh - 14;
+    tip.style.left = x + 'px';
+    tip.style.top = y + 'px';
+    tipT = Date.now();
+  }
+  function hideTip() { tip.style.display = 'none'; }
+  function legend(host, series) {
+    if (series.length < 2) return;
+    const lg = document.createElement('div');
+    lg.className = 'legend';
+    for (const s of series) {
+      const it = document.createElement('span');
+      const k = document.createElement('span');
+      k.className = 'lkey';
+      k.style.borderColor = s.color;
+      it.appendChild(k);
+      it.appendChild(document.createTextNode(s.name));
+      lg.appendChild(it);
+    }
+    host.appendChild(lg);
+  }
+  function wait(host, text) {
+    host.replaceChildren();
+    const d = document.createElement('div');
+    d.className = 'wait';
+    d.textContent = text;
+    host.appendChild(d);
+  }
+
+  // Line chart (one y axis), redrawn on every update. Crosshair + tooltip on hover.
+  function lineChart(id, spec) {
+    const host = $(id);
+    if (!host) return;
+    if (!spec.x.length) { wait(host, spec.empty || 'waiting for data'); return; }
+    host.replaceChildren();
+    legend(host, spec.series);
+    const W = Math.max(320, host.clientWidth || 520), H = spec.height || 200;
+    const m = {l: 50, r: 14, t: 16, b: 36};
+    const svg = el('svg', {viewBox: '0 0 ' + W + ' ' + H, width: '100%', role: 'img', 'aria-label': spec.aria || ''}, host);
+    const xs = spec.x;
+    const xlo = spec.xmin !== undefined ? spec.xmin : Math.min.apply(null, xs);
+    const xhi = spec.xmax !== undefined ? spec.xmax : Math.max.apply(null, xs);
+    const vals = [];
+    for (const s of spec.series) for (const v of s.y) if (ok(v)) vals.push(v);
+    if (!vals.length) vals.push(0);
+    let ylo = spec.ymin !== undefined ? spec.ymin : Math.min.apply(null, vals);
+    let yhi = spec.ymax !== undefined ? spec.ymax : Math.max.apply(null, vals);
+    if (spec.yfloor !== undefined) ylo = Math.max(ylo, spec.yfloor);
+    if (!(yhi > ylo)) { ylo -= 1; yhi += 1; }
+    const r = niceRange(ylo, yhi, 5);
+    if (spec.ymin === undefined) ylo = r[0];
+    if (spec.ymax === undefined) yhi = r[1];
+    const X = v => m.l + (v - xlo) / ((xhi - xlo) || 1) * (W - m.l - m.r);
+    const Y = v => H - m.b - (Math.max(ylo, Math.min(yhi, v)) - ylo) / (yhi - ylo) * (H - m.t - m.b);
+    const g = el('g', {}, svg);
+    for (const b of (spec.bands || [])) {
+      el('rect', {x: X(b.x0), y: m.t, width: Math.max(0, X(b.x1) - X(b.x0)), height: H - m.t - m.b, 'class': 'band'}, g);
+      if (b.label) txt(g, (X(b.x0) + X(b.x1)) / 2, m.t - 4, b.label);
+    }
+    const decs = t => t.length > 1 ? Math.max(0, -Math.floor(Math.log10(t[1] - t[0]) + 1e-9)) : 0;
+    const yt = ticks(ylo, yhi, 5), xt = spec.xticks || ticks(xlo, xhi, 6);
+    for (const t of yt) {
+      el('line', {x1: m.l, x2: W - m.r, y1: Y(t), y2: Y(t), 'class': 'grid'}, g);
+      txt(g, m.l - 6, Y(t) + 4, fmt(t, decs(yt)), 'end');
+    }
+    for (const t of xt) txt(g, X(t), H - m.b + 15, fmt(t, decs(xt)));
+    el('line', {x1: m.l, x2: W - m.r, y1: H - m.b, y2: H - m.b, 'class': 'base'}, g);
+    txt(g, (m.l + W - m.r) / 2, H - 3, spec.xlabel || '');
+    const ym = (m.t + H - m.b) / 2;
+    txt(g, 11, ym, spec.ylabel || '').setAttribute('transform', 'rotate(-90 11 ' + ym + ')');
+    let lastLabX = -1e9, lab = 0;
+    (spec.vlines || []).forEach(v => {
+      if (!ok(v.x) || v.x < xlo || v.x > xhi) return;
+      const vx = X(v.x), right = vx > (m.l + W - m.r) / 2;      // labels point into the plot
+      el('line', {x1: vx, x2: vx, y1: m.t, y2: H - m.b, 'class': 'ref'}, g);
+      if (!v.label) return;
+      lab = Math.abs(vx - lastLabX) < 34 ? (lab + 1) % 3 : 0;   // stagger labels of close lines
+      lastLabX = vx;
+      const ly = spec.vlabelBottom ? H - m.b - 6 - 12 * lab : m.t + 10 + 12 * lab;
+      txt(g, right ? vx - 4 : vx + 4, ly, v.label, right ? 'end' : 'start');
+    });
+    for (const s of spec.series) {
+      let d = '', pen = false;
+      xs.forEach((x, i) => {
+        const v = s.y[i];
+        if (!ok(v)) { pen = false; return; }
+        d += (pen ? 'L' : 'M') + X(x).toFixed(1) + ' ' + Y(v).toFixed(1);
+        pen = true;
+      });
+      const p = el('path', {d: d, 'class': 'ser'}, svg);
+      p.style.stroke = s.color;
+      if (s.dots) xs.forEach((x, i) => {
+        if (!ok(s.y[i])) return;
+        el('circle', {cx: X(x), cy: Y(s.y[i]), r: 4, 'class': 'dot'}, svg).style.fill = s.color;
+      });
+    }
+    const cross = el('line', {y1: m.t, y2: H - m.b, 'class': 'cross', visibility: 'hidden'}, svg);
+    const hit = el('rect', {x: m.l - 6, y: 0, width: W - m.l - m.r + 12, height: H - m.b + 6, fill: 'transparent'}, svg);
+    hit.addEventListener('pointermove', ev => {
+      const rr = svg.getBoundingClientRect();
+      const xv = xlo + ((ev.clientX - rr.left) * W / rr.width - m.l) / (W - m.l - m.r) * (xhi - xlo);
+      let bi = 0, bd = Infinity;
+      xs.forEach((x, i) => { const dd = Math.abs(x - xv); if (dd < bd) { bd = dd; bi = i; } });
+      cross.setAttribute('x1', X(xs[bi]));
+      cross.setAttribute('x2', X(xs[bi]));
+      cross.setAttribute('visibility', 'visible');
+      showTip(ev, spec.xname ? spec.xname(xs[bi], bi) : String(xs[bi]), spec.series.map(s => ({
+        color: s.color, label: s.name,
+        value: fmt(s.y[bi], spec.yd === undefined ? 1 : spec.yd, spec.signed) + (spec.yunit || '')})));
+    });
+    hit.addEventListener('pointerleave', () => { cross.setAttribute('visibility', 'hidden'); hideTip(); });
+  }
+
+  // Horizontal bars from 0 with a rounded data end and a direct value label.
+  function barPath(x0, x1, y, h, r) {
+    r = Math.min(r, h / 2, Math.abs(x1 - x0));
+    const s = x1 >= x0 ? 1 : -1;
+    return 'M' + x0 + ',' + y + 'H' + (x1 - s * r) + 'Q' + x1 + ',' + y + ' ' + x1 + ',' + (y + r) +
+           'V' + (y + h - r) + 'Q' + x1 + ',' + (y + h) + ' ' + (x1 - s * r) + ',' + (y + h) + 'H' + x0 + 'Z';
+  }
+  function bars(id, items, unit) {
+    const host = $(id);
+    host.replaceChildren();
+    const W = Math.max(300, host.clientWidth || 420), rowH = 26, m = {l: 54, r: 58, t: 6, b: 34};
+    const H = m.t + items.length * rowH + m.b;
+    const vals = items.map(i => i.value).filter(ok);
+    const rg = niceRange(Math.min(0, Math.min.apply(null, vals.concat([0]))), Math.max(10, Math.max.apply(null, vals.concat([0]))), 4);
+    const X = v => m.l + (Math.max(rg[0], Math.min(rg[1], v)) - rg[0]) / (rg[1] - rg[0]) * (W - m.l - m.r);
+    const svg = el('svg', {viewBox: '0 0 ' + W + ' ' + H, width: '100%', role: 'img', 'aria-label': 'pulse score per antenna'}, host);
+    for (const t of ticks(rg[0], rg[1], 4)) {
+      el('line', {x1: X(t), x2: X(t), y1: m.t, y2: H - m.b, 'class': 'grid'}, svg);
+      txt(svg, X(t), H - m.b + 15, fmt(t, 0));
+    }
+    el('line', {x1: X(0), x2: X(0), y1: m.t, y2: H - m.b, 'class': 'base'}, svg);
+    txt(svg, (m.l + W - m.r) / 2, H - 3, 'pulse-band SNR (' + unit + ')');
+    items.forEach((it, i) => {
+      const y = m.t + i * rowH + 5, h = rowH - 10;
+      txt(svg, m.l - 8, y + h / 2 + 4, it.name, 'end');
+      if (!ok(it.value)) return;
+      const p = el('path', {d: barPath(X(0), X(it.value), y, h, 4)}, svg);
+      p.style.fill = it.color;
+      const right = it.value >= 0;
+      txt(svg, right ? X(it.value) + 6 : X(it.value) - 6, y + h / 2 + 4, fmt(it.value, 1) + ' ' + unit, right ? 'start' : 'end', 'val');
+      const hit = el('rect', {x: m.l, y: y - 4, width: W - m.l - m.r, height: h + 8, fill: 'transparent'}, svg);
+      hit.addEventListener('pointermove', ev => showTip(ev, it.name, [{color: it.color, value: fmt(it.value, 1) + ' ' + unit, label: it.note || 'pulse-band SNR'}]));
+      hit.addEventListener('pointerleave', hideTip);
+    });
+  }
+
+  // Direction target: sin(angle) on pair A (x) and pair B (y); the shaded disc is the +-10 deg rule.
+  function target(id, S) {
+    const host = $(id);
+    host.replaceChildren();
+    const P = 250, m = {l: 44, r: 16, t: 12, b: 38}, W = m.l + P + m.r, H = m.t + P + m.b;
+    const svg = el('svg', {viewBox: '0 0 ' + W + ' ' + H, width: '100%', role: 'img', 'aria-label': 'pulse direction'}, host);
+    svg.style.maxWidth = '420px';
+    const cl = u => Math.max(-1, Math.min(1, u));
+    const X = u => m.l + (cl(u) + 1) / 2 * P, Y = u => m.t + P - (cl(u) + 1) / 2 * P, R = u => u / 2 * P;
+    for (const d of [-60, -30, 0, 30, 60]) {
+      const u = Math.sin(d * Math.PI / 180), lab = (d > 0 ? '+' : d < 0 ? '−' : '') + Math.abs(d) + '°';
+      el('line', {x1: X(u), x2: X(u), y1: Y(-1), y2: Y(1), 'class': d === 0 ? 'base' : 'grid'}, svg);
+      el('line', {x1: X(-1), x2: X(1), y1: Y(u), y2: Y(u), 'class': d === 0 ? 'base' : 'grid'}, svg);
+      txt(svg, X(u), m.t + P + 14, lab);
+      txt(svg, m.l - 6, Y(u) + 4, lab, 'end');
+    }
+    el('circle', {cx: X(0), cy: Y(0), r: R(1), 'class': 'grid'}, svg);
+    const r10 = Math.sin((S.angle_ok_deg || 10) * Math.PI / 180);
+    el('circle', {cx: X(0), cy: Y(0), r: R(r10), 'class': 'band'}, svg);
+    txt(svg, X(0) + R(r10) * 0.72 + 3, Y(0) - R(r10) * 0.72 - 3, '±' + (S.angle_ok_deg || 10) + '°', 'start');
+    txt(svg, m.l + P / 2, H - 4, 'pair A (RX1–RX3)');
+    const ym = m.t + P / 2;
+    txt(svg, 11, ym, 'pair B (RX2–RX3)').setAttribute('transform', 'rotate(-90 11 ' + ym + ')');
+    const tr = S.trail || [];
+    tr.forEach((p, i) => {
+      if (!ok(p[0]) || !ok(p[1])) return;
+      el('circle', {cx: X(p[0]), cy: Y(p[1]), r: 3, 'class': 'trail'}, svg).style.opacity = (0.15 + 0.55 * (i + 1) / tr.length).toFixed(2);
+    });
+    const deg = u => Math.asin(cl(u)) * 180 / Math.PI;
+    const marks = (S.marks || []).filter(mk => ok(mk.uA) && ok(mk.uB));
+    let best = null;
+    for (const mk of marks) if (ok(mk.beam_cv_db) && (!best || mk.beam_cv_db > best.beam_cv_db)) best = mk;
+    const placed = [];                    // label each mark with its number, unless it would sit on another label
+    for (const mk of (best ? [best] : []).concat(marks.filter(x => x !== best))) {
+      const lx = X(mk.uA) + 9, ly = Y(mk.uB) - 7;
+      if (placed.every(p => Math.abs(p[0] - lx) > 22 || Math.abs(p[1] - ly) > 13)) {
+        placed.push([lx, ly]);
+        mk._lab = (mk === best ? '★' : '') + mk.n;
+      }
+    }
+    for (const mk of marks) {
+      el('circle', {cx: X(mk.uA), cy: Y(mk.uB), r: 6, 'class': 'mk'}, svg);
+      if (mk._lab) txt(svg, X(mk.uA) + 9, Y(mk.uB) - 7, mk._lab, 'start', 'val');
+      const hit = el('circle', {cx: X(mk.uA), cy: Y(mk.uB), r: 11, fill: 'transparent'}, svg);
+      hit.addEventListener('pointermove', ev => showTip(ev, 'mark ' + mk.n + ' · ' + mk.label + ' · ' + mk.clock, [
+        {value: fmt(mk.beam_cv_db, 1) + ' dB', label: 'pulse score'},
+        {value: fmt(deg(mk.uA), 1, true) + '° / ' + fmt(deg(mk.uB), 1, true) + '°', label: 'angle A / B'}]));
+      hit.addEventListener('pointerleave', hideTip);
+    }
+    const R0 = S.result;
+    const s = R0 && !R0.collecting ? R0.summary : null;
+    if (s && ok(s.uA) && ok(s.uB)) {
+      el('circle', {cx: X(s.uA), cy: Y(s.uB), r: 7, 'class': 'now'}, svg);
+      const hit = el('circle', {cx: X(s.uA), cy: Y(s.uB), r: 13, fill: 'transparent'}, svg);
+      hit.addEventListener('pointermove', ev => showTip(ev, 'now', [
+        {value: fmt(s.pulse_A_deg, 1, true) + '° / ' + fmt(s.pulse_B_deg, 1, true) + '°', label: 'angle A / B'},
+        {value: fmt(s.coh_A, 2) + ' / ' + fmt(s.coh_B, 2), label: 'coherence A / B'}]));
+      hit.addEventListener('pointerleave', hideTip);
+    }
+  }
+
+  // ---------------------------------------------------------------------------------------- rendering
+  let lastMsgT = 0;
+  function say(text, err) {
+    const m = $('msg');
+    m.textContent = text || '';
+    m.className = 'msg' + (err ? ' err' : '');
+    lastMsgT = Date.now();
+  }
+  function row(tbl, cells, head, cls) {
+    const tr = document.createElement('tr');
+    if (cls) tr.className = cls;
+    cells.forEach((c, i) => {
+      const td = document.createElement(head ? 'th' : 'td');
+      td.textContent = c;
+      if (i < 2 && tbl.dataset.left) td.className = 'l';
+      tr.appendChild(td);
+    });
+    tbl.appendChild(tr);
+  }
+  function kv(tbl, k, v) {
+    const tr = document.createElement('tr'), th = document.createElement('th'), td = document.createElement('td');
+    th.textContent = k;
+    td.textContent = v;
+    tr.appendChild(th);
+    tr.appendChild(td);
+    tbl.appendChild(tr);
+  }
+  function setAll(cls, text) { document.querySelectorAll('.' + cls).forEach(e => { e.textContent = text; }); }
+
+  function renderStatus(S) {
+    $('src').textContent = S.source + ' · ' + S.settings;
+    const st = $('status');
+    st.replaceChildren();
+    const live = ok(S.stale_s) && S.stale_s < 3;
+    const items = [
+      [live ? '● live' : '○ no frames', live ? '' : (ok(S.stale_s) ? 'for ' + fmt(S.stale_s, 0) + ' s' : 'yet')],
+      [fmt(S.fps_measured, 1) + ' frames/s', '(set ' + fmt(S.fs, 0) + ')'],
+      ['window ' + fmt(S.have_s, 1) + ' of ' + fmt(S.window_s, 0) + ' s', ''],
+      [S.gaps + (S.gaps === 1 ? ' gap' : ' gaps'), S.gap_msgs.length ? '(' + S.gap_msgs[S.gap_msgs.length - 1] + ')' : ''],
+      [S.calibration ? 'calibrated' : 'not calibrated', S.calibration ? '(' + S.calibration + ')' : '(angles include the RX phase offsets)']];
+    if (S.recording) items.push(['● recording ' + S.recording.name, fmt(S.recording.got_s, 1) + ' of ' + fmt(S.recording.n_s, 0) + ' s']);
+    for (const [b, t] of items) {
+      const sp = document.createElement('span'), bb = document.createElement('b');
+      bb.textContent = b;
+      sp.appendChild(bb);
+      if (t) sp.appendChild(document.createTextNode(' ' + t));
+      st.appendChild(sp);
+    }
+    $('b-rec').disabled = !!S.recording;
+    const sys = S.error || (S.error_an ? 'analysis: ' + S.error_an : '') ||
+      (S.saved.length ? S.saved[S.saved.length - 1].msg : '') || (S.messages.length ? S.messages[S.messages.length - 1] : '');
+    if (sys && Date.now() - lastMsgT > 6000) {
+      $('msg').textContent = sys;
+      $('msg').className = 'msg' + (S.error || S.error_an ? ' err' : '');
+    }
+  }
+
+  function histChart(S) {
+    const h = S.history || [];
+    const ser = RX.map((n, i) => ({name: n, y: h.map(p => p.rx ? p.rx[i] : null), color: C[i]}));
+    ser.push({name: 'beam (cross-validated)', y: h.map(p => p.beam), color: C[3]});
+    const vl = (S.marks || []).map(mk => ({x: mk.t - S.t_now, label: String(mk.n)}));
+    lineChart('c-hist', {x: h.map(p => p.t), series: ser, xmin: -120, xmax: 0, xlabel: 'seconds ago', ylabel: 'SNR (dB)',
+      yunit: ' dB', xname: (x, i) => h[i].clock + ' (' + fmt(x, 0) + ' s)', vlines: vl, empty: 'no readings yet',
+      aria: 'pulse score over the last 2 minutes'});
+  }
+
+  function dirChart(S) {
+    const h = S.history || [];
+    const good = p => ok(p.beam) && p.beam >= 6;
+    const ser = [{name: 'pair A (RX1–RX3)', y: h.map(p => good(p) && p.cohA >= 0.5 ? p.A : null), color: C[0]},
+                 {name: 'pair B (RX2–RX3)', y: h.map(p => good(p) && p.cohB >= 0.5 ? p.B : null), color: C[1]}];
+    const vl = (S.marks || []).map(mk => ({x: mk.t - S.t_now, label: String(mk.n)}));
+    lineChart('c-dir', {x: h.map(p => p.t), series: ser, xmin: -120, xmax: 0, xlabel: 'seconds ago', ylabel: 'angle (°)',
+      yunit: '°', yd: 1, signed: true, xname: (x, i) => h[i].clock + ' (' + fmt(x, 0) + ' s)', vlines: vl, height: 170,
+      empty: 'no readings yet', aria: 'pulse direction over the last 2 minutes'});
+  }
+
+  function dirHero(s) {
+    const host = $('dir-hero');
+    host.replaceChildren();
+    const h = document.createElement('div');
+    h.className = 'hero';
+    if (!s) {
+      h.innerHTML = '<span class="num">–</span>';
+      host.appendChild(h);
+      return;
+    }
+    for (const [k, v] of [['A', s.pulse_A_deg], ['B', s.pulse_B_deg]]) {
+      const lab = document.createElement('span'), n = document.createElement('span');
+      lab.className = 'unit'; lab.textContent = k;
+      n.className = 'num'; n.textContent = fmt(v, 0, true) + '°';
+      h.appendChild(lab); h.appendChild(n);
+    }
+    const sd = document.createElement('span');
+    sd.className = 'side';
+    sd.textContent = 'coherence ' + fmt(s.coh_A, 2) + ' / ' + fmt(s.coh_B, 2) + ' · score ' + fmt(s.beam_cv_db, 1) + ' dB';
+    h.appendChild(sd);
+    host.appendChild(h);
+  }
+
+  function renderWrist(S) {
+    const R = S.result;
+    histChart(S);
+    dirChart(S);
+    target('target', S);
+    dirHero(R && !R.collecting ? R.summary : null);
+    const marks = S.marks || [];
+    let bestMark = null;
+    for (const mk of marks) if (ok(mk.beam_cv_db) && (!bestMark || mk.beam_cv_db > bestMark.beam_cv_db)) bestMark = mk;
+    renderMarks(marks, bestMark);
+    const sc = $('score');
+    sc.replaceChildren();
+    if (!R || R.collecting) {
+      const have = R ? R.have_s : S.have_s, need = R ? R.need_s : 6;
+      const h = document.createElement('div');
+      h.className = 'hero';
+      h.innerHTML = '<span class="num">–</span><span class="side"></span>';
+      h.querySelector('.side').textContent = 'collecting ' + fmt(have, 1) + ' of ' + fmt(need, 0) + ' s · hold still';
+      sc.appendChild(h);
+      const pg = document.createElement('div');
+      pg.className = 'progress';
+      pg.innerHTML = '<div></div>';
+      pg.firstChild.style.width = Math.min(100, 100 * have / need).toFixed(0) + '%';
+      sc.appendChild(pg);
+      wait($('bars'), '');
+      $('angles').textContent = '';
+      wait($('c-disp'), 'waiting for data');
+      $('disp-r').textContent = '';
+      wait($('c-prof'), 'waiting for data');
+      $('t-scan').replaceChildren();
+      renderDiag(S, null);
+      return;
+    }
+    const s = R.summary;
+    const h = document.createElement('div');
+    h.className = 'hero';
+    const n = document.createElement('span'), u = document.createElement('span'), sd = document.createElement('span');
+    n.className = 'num'; n.textContent = fmt(s.beam_cv_db, 1);
+    u.className = 'unit'; u.textContent = 'dB';
+    sd.className = 'side';
+    sd.textContent = 'beam, bin ' + s.best_bin + ' (' + fmt(s.best_range_cm, 1) + ' cm) · best antenna ' + s.best_rx + ' ' + fmt(s.best_rx_db, 1) + ' dB';
+    h.appendChild(n); h.appendChild(u); h.appendChild(sd);
+    sc.appendChild(h);
+    const b = document.createElement('div');
+    b.className = 'readout';
+    const bs = S.best;
+    b.textContent = (bs ? 'Best reading this session: ' + fmt(bs.beam_cv_db, 1) + ' dB at ' + bs.clock : '') +
+      (bestMark ? ' · best mark: ★ ' + bestMark.label + ' ' + fmt(bestMark.beam_cv_db, 1) + ' dB' : '');
+    sc.appendChild(b);
+    bars('bars', RX.map((nm, i) => ({name: nm, value: s.snr_rx_db[i], color: C[i]}))
+      .concat([{name: 'beam', value: s.beam_cv_db, color: C[3], note: 'max-SNR beam, cross-validated'}]), 'dB');
+
+    const ang = $('angles');
+    ang.replaceChildren();
+    const lim = S.angle_ok_deg;
+    const weak = !(s.beam_cv_db >= 6);                  // table: about 0-3 dB; wrist rehearsals: 17-28 dB
+    const lowCoh = Math.min(s.coh_A, s.coh_B) < 0.5;
+    const out = [s.pulse_A_deg, s.pulse_B_deg].map(v => ok(v) && Math.abs(v) > lim);
+    const lines = [
+      'Pulse angle: A ' + fmt(s.pulse_A_deg, 1, true) + '°, B ' + fmt(s.pulse_B_deg, 1, true) + '° · coherence ' +
+        fmt(s.coh_A, 2) + ' / ' + fmt(s.coh_B, 2),
+      weak ? '⚠ weak or no pulse (score under 6 dB): the angle and the heart rate are not meaningful'
+           : lowCoh ? '⚠ low coherence (under 0.5): the pulse has no single clear direction, so the angle is not reliable'
+           : s.calibrated ? (out[0] || out[1] ? '✗ outside ±' + lim + '° on ' + ['A', 'B'].filter((x, i) => out[i]).join(' and ')
+                                              : '✓ within ±' + lim + '° on both pairs')
+           : '– no calibration: compare positions only, not the ±' + lim + '° rule',
+      "Raw angle (the paper's method, bin 1): A " + fmt(s.raw_A_deg, 1, true) + '°, B ' + fmt(s.raw_B_deg, 1, true) + '°'];
+    for (const t of lines) { const d = document.createElement('div'); d.textContent = t; ang.appendChild(d); }
+
+    lineChart('c-disp', {x: R.wave.t, series: [{name: 'beam', y: R.wave.lsb, color: C[3]}], xlabel: 'seconds ago',
+      ylabel: 'beam signal (LSB)', yunit: ' LSB', yd: 2, signed: true, xname: x => fmt(x, 2) + ' s', height: 300,
+      aria: 'pulse waveform of the beam'});
+    $('disp-r').textContent = (weak ? '⚠ weak or no pulse · ' : '') + 'HR ' + fmt(s.hr_bpm, 0) + ' bpm (peak ' + fmt(s.hr_peak_db, 1, true) + ' dB over the band) · ' +
+      fmt(s.p2p_lsb, 2) + ' LSB peak-to-peak · ' + fmt(100 * s.axis_frac, 0) + ' % of the pulse-band power on one I/Q axis';
+    const pr = R.profile;
+    lineChart('c-prof', {x: pr.bins, xticks: pr.bins.filter(k => k % 2 === 0), series: RX.map((nm, i) => ({name: nm, y: pr.rx_db[i], color: C[i], dots: true})),
+      xlabel: 'range bin', ylabel: 'level (dB re 1 LSB²)', yunit: ' dB', vlines: [{x: s.best_bin, label: 'best bin'}], vlabelBottom: true,
+      xname: (x, i) => 'bin ' + x + ' · ' + fmt(pr.range_cm[i], 1) + ' cm', aria: 'static level by range bin'});
+
+    const t = $('t-scan');
+    t.replaceChildren();
+    row(t, ['bin', 'cm', 'RX1', 'RX2', 'RX3', 'beam cv', 'pulse A°', 'pulse B°', 'coh A', 'coh B', 'raw A°', 'raw B°'], true);
+    for (const d of R.scan) {
+      row(t, [(d.bin === s.best_bin ? '★ ' : '') + d.bin, fmt(d.range_cm, 1), fmt(d.snr_rx_db[0], 1), fmt(d.snr_rx_db[1], 1),
+        fmt(d.snr_rx_db[2], 1), fmt(d.beam_cv_db, 1), fmt(d.pulse_A, 1, true), fmt(d.pulse_B, 1, true), fmt(d.coh_A, 2),
+        fmt(d.coh_B, 2), fmt(d.static_A, 1, true), fmt(d.static_B, 1, true)], false, d.bin === s.best_bin ? 'best' : '');
+    }
+    renderDiag(S, R);
+  }
+
+  function renderMarks(marks, best) {
+    const t = $('t-marks');
+    t.dataset.left = '1';
+    t.replaceChildren();
+    row(t, ['#', 'label', 'time', 'score dB', 'best RX', 'RX dB', 'bin', 'pulse A°', 'pulse B°', 'coh A', 'coh B', 'HR bpm', 'p2p LSB'], true);
+    for (const mk of marks) {
+      row(t, [(mk === best ? '★ ' : '') + mk.n, mk.label, mk.clock, fmt(mk.beam_cv_db, 1), mk.best_rx, fmt(mk.best_rx_db, 1),
+        String(mk.best_bin), fmt(mk.pulse_A_deg, 1, true), fmt(mk.pulse_B_deg, 1, true), fmt(mk.coh_A, 2), fmt(mk.coh_B, 2),
+        fmt(mk.hr_bpm, 0), fmt(mk.p2p_lsb, 2)], false, mk === best ? 'best' : '');
+    }
+    $('marks-cap').textContent = marks.length
+      ? 'Best: ★ ' + best.label + ' (' + fmt(best.beam_cv_db, 1) + ' dB). Saved as you go in captures/beamform_live/ (CSV and JSON).'
+      : 'No marks yet. At each position press R, wait until the window is full, then press M.';
+  }
+
+  function renderDiag(S, R) {
+    const t = $('t-diag');
+    t.replaceChildren();
+    kv(t, 'Frame rate', fmt(S.fps_measured, 1) + ' frames/s (set ' + fmt(S.fs, 1) + '), ' + S.chirps + ' chirp(s) per frame');
+    kv(t, 'Noise band', fmt(S.noise_band[0], 0) + '–' + fmt(S.noise_band[1], 0) + ' Hz');
+    if (!R) return;
+    kv(t, 'Spectra from', R.segments + ' segments of ' + fmt(R.seg_s, 1) + ' s (segments with over 4× the median pulse-band power are left out)');
+    const c = R.chirps;
+    if (c) {
+      kv(t, 'Chirp averaging (' + c.rx + ', bin ' + c.bin + ')', fmt(c.gain_db, 1, true) + ' dB (white noise: ' + fmt(c.expected_db, 1, true) + ' dB)');
+      kv(t, 'Frame-level noise (bin ' + c.bin + ')', fmt(c.frame_noise_excess_db, 1, true) +
+        ' dB over the receiver (chirp-to-chirp) noise; about 0 = none, so averaging chirps works');
+      if (ok(c.far_avg_gain_db)) kv(t, 'Empty bin ' + c.far_bin, 'averaging lowers the noise by ' + fmt(c.far_avg_gain_db, 1) + ' dB');
+    }
+    kv(t, 'Noise between antennas', 'coherence ≤ ' + fmt(R.noise_coherence_max, 2) + ' (near 0 = independent, so the beam averages it down)');
+    kv(t, 'Beam weights', R.beam_weights.map((w, i) => RX[i] + ' ' + fmt(w[0], 2) + ' ∠' + fmt(w[1], 0, true) + '°').join(' · '));
+    kv(t, 'Steered beam (grid)', fmt(R.steered_db, 1) + ' dB at uA ' + fmt(R.steered_u[0], 2, true) + ', uB ' + fmt(R.steered_u[1], 2, true));
+  }
+
+  function renderRefl(S) {
+    const r = S.refl, host = $('refl');
+    host.replaceChildren();
+    if (!r || r.collecting) {
+      wait(host, 'collecting ' + fmt(r ? r.have_s : 0, 1) + ' s…');
+      $('b-cal').disabled = true;
+      wait($('c-rprof'), 'waiting for data');
+      return;
+    }
+    $('b-cal').disabled = false;
+    const h = document.createElement('div');
+    h.className = 'hero';
+    const n = document.createElement('span'), sd = document.createElement('span');
+    n.className = 'num'; n.textContent = fmt(100 * r.range_m, 1);
+    sd.className = 'side'; sd.textContent = 'cm (bin ' + r.bin + ') · ' + fmt(r.peak_over_median_db, 1) + ' dB over the median of bins ' + r.search_bins[0] + '–' + r.search_bins[1];
+    h.appendChild(n); h.appendChild(sd);
+    host.appendChild(h);
+    const t = document.createElement('table');
+    t.className = 'kv';
+    kv(t, 'RX phase A (RX1–RX3)', fmt(r.phase_A_deg, 1, true) + '° (spread ' + fmt(r.phase_spread_deg.A, 1) + '° over 0.5-s blocks)');
+    kv(t, 'RX phase B (RX2–RX3)', fmt(r.phase_B_deg, 1, true) + '° (spread ' + fmt(r.phase_spread_deg.B, 1) + '°)');
+    kv(t, 'RX gain vs RX3', 'RX1 ' + fmt(r.gain_vs_rx3[0], 2) + ' · RX2 ' + fmt(r.gain_vs_rx3[1], 2));
+    kv(t, 'Static fraction', r.static_fraction.map(v => fmt(v, 3)).join(' · ') + ' (1 = perfectly still)');
+    if (r.angle_after_cal_deg) kv(t, 'Angle with the saved calibration', 'A ' + fmt(r.angle_after_cal_deg.A, 1, true) + '°, B ' + fmt(r.angle_after_cal_deg.B, 1, true) + '°');
+    for (const nt of r.notes) kv(t, 'Note', nt);
+    host.appendChild(t);
+    const pr = r.profile;
+    lineChart('c-rprof', {x: pr.bins, series: [{name: 'level', y: pr.db, color: C[0]}], yfloor: -60,
+      bands: [{x0: r.search_bins[0], x1: r.search_bins[1], label: 'search range'}], vlines: [{x: r.bin, label: 'bin ' + r.bin}],
+      xlabel: 'range bin', ylabel: 'level re the peak (dB)', yunit: ' dB',
+      xname: x => 'bin ' + x + ' · ' + fmt(x * S.bin_cm, 1) + ' cm', aria: 'reflector range profile'});
+  }
+
+  function render(S) {
+    renderStatus(S);
+    setAll('win', fmt(S.window_s, 0));
+    setAll('bincm', fmt(S.bin_cm, 2));
+    setAll('nb', fmt(S.noise_band[0], 0) + '–' + fmt(S.noise_band[1], 0) + ' Hz noise');
+    const refl = S.mode === 'reflector';
+    $('m-wrist').className = refl ? '' : 'on';
+    $('m-refl').className = refl ? 'on' : '';
+    $('v-wrist').hidden = refl;
+    $('v-refl').hidden = !refl;
+    document.querySelectorAll('.only-wrist').forEach(e => { e.hidden = refl; });
+    if (refl) renderRefl(S); else renderWrist(S);
+    if (Date.now() - tipT > 1500) hideTip();
+  }
+
+  // ---------------------------------------------------------------------------------------- polling and commands
+  let busy = false, failed = 0;
+  async function poll() {
+    if (busy) return;
+    busy = true;
+    try {
+      const r = await fetch('/state', {cache: 'no-store'});
+      render(await r.json());
+      if (failed) say('connected again');
+      failed = 0;
+    } catch (e) {
+      failed++;
+      if (failed === 2) say('no connection to beamform_live.py: is it still running?', true);
+    } finally {
+      busy = false;
+    }
+  }
+  async function cmd(path, body) {
+    try {
+      const r = await fetch(path, {method: 'POST', headers: {'Content-Type': 'application/json', 'X-Live': '1'},
+                                   body: JSON.stringify(body || {})});
+      const j = await r.json();
+      say(j.msg, !j.ok);
+      poll();
+      return j;
+    } catch (e) {
+      say('no connection to beamform_live.py', true);
+      return {ok: false};
+    }
+  }
+  $('m-wrist').addEventListener('click', () => cmd('/mode', {mode: 'wrist'}));
+  $('m-refl').addEventListener('click', () => cmd('/mode', {mode: 'reflector'}));
+  $('b-mark').addEventListener('click', async () => {
+    const lab = $('label').value.trim();
+    const j = await cmd('/mark', {label: lab});
+    if (j.ok) {
+      const m = /^(.*?)(\d+)$/.exec(lab);
+      $('label').value = m ? m[1] + (parseInt(m[2], 10) + 1) : lab;
+    }
+  });
+  $('b-reset').addEventListener('click', () => cmd('/reset'));
+  $('b-rec').addEventListener('click', () => cmd('/record', {seconds: +$('rec-s').value, name: $('rec-name').value}));
+  $('b-cal').addEventListener('click', () => {
+    if (confirm('Save as the 0° calibration?\nThe plate must be straight in front of the radar, and everything still.')) cmd('/savecal');
+  });
+  document.addEventListener('keydown', ev => {
+    const tag = ev.target && ev.target.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA') {
+      if (ev.key === 'Enter' && ev.target.id === 'label') $('b-mark').click();
+      return;
+    }
+    if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
+    if (ev.key === 'm' || ev.key === 'M') { ev.preventDefault(); $('b-mark').click(); }
+    else if (ev.key === 'r' || ev.key === 'R') { ev.preventDefault(); $('b-reset').click(); }
+  });
+  const theme = new URLSearchParams(location.search).get('theme');     // ?theme=light or ?theme=dark
+  if (theme === 'light' || theme === 'dark') document.documentElement.setAttribute('data-theme', theme);
+  poll();
+  setInterval(poll, 500);
+})();
+</script>
+</body></html>
