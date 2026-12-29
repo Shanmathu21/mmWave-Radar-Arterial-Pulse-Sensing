@@ -1,0 +1,5 @@
+# Tool configuration for the host scripts in host/ (see docs/CODING_STYLE.md).
+# Format with:  python -m black host/
+[tool.black]
+line-length = 120
+target-version = ["py311"]

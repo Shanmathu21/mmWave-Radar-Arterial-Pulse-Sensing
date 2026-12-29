@@ -1,5 +1,7 @@
-"""PPG parameter sweep (docs/ppg_test_plan.md, Phase 1 step 6): run a list of PPG settings one after the other, each
-as its own board recording, read them back from the flash, and score every run with ppg_quality.py.
+"""PPG parameter sweep (docs/ppg_test_plan.md, Phase 1 step 6).
+
+Runs a list of PPG settings one after the other, each as its own board recording, reads them back from the flash,
+and scores every run with ppg_quality.py.
 
   python host/ppg_sweep.py docs/sweeps/p1_exit_check.csv --dry-run     check a plan and show the run order
   python host/ppg_sweep.py docs/sweeps/p1_exit_check.csv               bench (board on USB, no H10)
@@ -28,6 +30,7 @@ Output: captures/ppgsweep_<label>_<time>/
   ppg_quality.csv   one row per run: ppg_quality.py metrics + every setting
   timing/           clock pings + board log;  PolarH10/raw/  the whole H10 session (--h10)
 """
+
 import argparse
 import asyncio
 import contextlib
@@ -51,17 +54,33 @@ import pc_sync_record as ps  # noqa: E402
 import ppg_quality as pq  # noqa: E402
 
 OUT = ps.OUT
-MIN_FW = (2, 2, 0)
+MIN_FW = (2, 2, 0)  # CMD_PPG_CFG version 2 + sensor mask in CMD_REC_START
 SENSOR_BITS = fp.REC_SENSORS
 EXTRA_COLS = ("name", "seconds", "sensors", "prompt", "note")
-PER_PING = ("STATUS", "FLASH data:", "REC state=")       # lines the clock pings produce every 0.5 s
+PER_PING = ("STATUS", "FLASH data:", "REC state=")  # lines the clock pings produce every 0.5 s
+
+
+# ------------------------------------------------------------------------------------------------ plan
 
 
 def sensors_text(mask):
+    """Return a REC_* sensor mask as text ("ppg+imu"), or "app_config" for 0 (the firmware's default set)."""
     return "+".join(k for k, b in SENSOR_BITS.items() if mask & b) if mask else "app_config"
 
 
 def load_plan(path, default_sensors):
+    """Read and check a plan CSV (format in the module docstring).
+
+    Args:
+        path: plan CSV file.
+        default_sensors: sensor text for rows without a sensors value.
+
+    Returns:
+        List of run dicts (row, name, seconds, cfg = full PPG register-code dict, sensors = REC_* mask, prompt, note).
+
+    Raises:
+        SystemExit: on an unknown column, an invalid row or an empty plan.
+    """
     with open(path, newline="", encoding="utf-8-sig") as f:
         lines = [l for l in f if l.strip() and not l.lstrip().startswith("#")]
     rd = csv.DictReader(lines)
@@ -86,14 +105,28 @@ def load_plan(path, default_sensors):
             mask = fp.rec_sensor_mask(r.get("sensors") or default_sensors)
         except ValueError as e:
             raise SystemExit(f"{path} row {i} ({name}): {e}")
-        plan.append(dict(row=i, name=name, seconds=secs, cfg=cfg, sensors=mask, prompt=r.get("prompt", ""),
-                         note=r.get("note", "")))
+        plan.append(
+            dict(
+                row=i,
+                name=name,
+                seconds=secs,
+                cfg=cfg,
+                sensors=mask,
+                prompt=r.get("prompt", ""),
+                note=r.get("note", ""),
+            )
+        )
     if not plan:
         raise SystemExit(f"{path}: no runs")
     return plan
 
 
 def run_order(plan, repeat, shuffle, seed):
+    """Return the run order as (pass number, plan index) pairs.
+
+    Each of the `repeat` passes is in file order with every second pass reversed, or shuffled with
+    random.Random(seed) when shuffle is set.
+    """
     rng = random.Random(seed)
     order = []
     for p in range(repeat):
@@ -107,27 +140,41 @@ def run_order(plan, repeat, shuffle, seed):
 
 
 def cfg_diff(cfg):
+    """Return the PPG fields that differ from the firmware defaults as "k=v ...", or "defaults"."""
     return " ".join(f"{k}={v}" for k, v in cfg.items() if fp.PPG_CFG_DEFAULTS[k] != v) or "defaults"
 
 
 def show_plan(plan, order):
-    print(f"{len(order)} runs, {sum(plan[i]['seconds'] for _, i in order) / 60:.1f} min of recording "
-          f"(+ ~10 s per run for setup and flushing, + the flash read at the end)")
+    """Print the number of runs, the total recording time and one line per run."""
+    print(
+        f"{len(order)} runs, {sum(plan[i]['seconds'] for _, i in order) / 60:.1f} min of recording "
+        f"(+ ~10 s per run for setup and flushing, + the flash read at the end)"
+    )
     for k, (rep, i) in enumerate(order, 1):
         p = plan[i]
-        print(f"  run{k:02d} pass {rep}  {p['name']:16s} {p['seconds']:4d} s  {sensors_text(p['sensors']):14s} "
-              f"{cfg_diff(p['cfg'])}" + (f"   [prompt: {p['prompt']}]" if p["prompt"] else ""))
+        print(
+            f"  run{k:02d} pass {rep}  {p['name']:16s} {p['seconds']:4d} s  {sensors_text(p['sensors']):14s} "
+            f"{cfg_diff(p['cfg'])}" + (f"   [prompt: {p['prompt']}]" if p["prompt"] else "")
+        )
 
 
 # ------------------------------------------------------------------------------------------------ H10
 
+
 async def open_h10(a, out, stack):
-    """connect the H10, stream ECG + ACC + HR into out/PolarH10/raw for the whole sweep (as pc_sync_record.py)."""
+    """Connect the H10 and stream ECG + ACC + HR into out/PolarH10/raw for the whole sweep (as pc_sync_record.py).
+
+    The files, the stream stop and the disconnect are registered on the AsyncExitStack `stack`.
+
+    Returns:
+        State dict: "hr" (last heart rate), "ecg" / "acc" (the MemStreams), "client" (the BleakClient).
+    """
     raw = os.path.join(out, "PolarH10", "raw")
     os.makedirs(raw, exist_ok=True)
     ecg = ps.MemStream(os.path.join(raw, "H10_ECG.txt"), "Phone timestamp;sensor timestamp [ns];ecg [uV]", hl.ECG_FS)
-    acc = ps.MemStream(os.path.join(raw, "H10_ACC.txt"), "Phone timestamp;sensor timestamp [ns];X [mg];Y [mg];Z [mg]",
-                       hl.ACC_FS)
+    acc = ps.MemStream(
+        os.path.join(raw, "H10_ACC.txt"), "Phone timestamp;sensor timestamp [ns];X [mg];Y [mg];Z [mg]", hl.ACC_FS
+    )
     files = {hl.ECG: ecg, hl.ACC: acc}
     frames = open(os.path.join(raw, "h10_frames.csv"), "w", newline="")
     frames.write("pc_ns;type;sensor_ts_ns;n\n")
@@ -137,6 +184,7 @@ async def open_h10(a, out, stack):
     st = {"hr": None, "ecg": ecg, "acc": acc}
 
     def on_pmd(_, d):
+        """PMD notification: log the frame's PC arrival time and append the samples to its stream file."""
         t = time.perf_counter_ns()
         mtype, ts, samples = hl.parse_pmd(bytes(d))
         if mtype in files:
@@ -144,6 +192,7 @@ async def open_h10(a, out, stack):
             files[mtype].write(hl.now_str(), ts, samples)
 
     def on_hr(_, d):
+        """HR notification: write one line per RR interval with the PC arrival time."""
         t = time.perf_counter_ns()
         hr, rr = hl.parse_hr(bytes(d))
         st["hr"] = hr
@@ -155,10 +204,12 @@ async def open_h10(a, out, stack):
     await ps._h10_streams(cl, on_pmd, on_hr, ecg, acc)
 
     async def stop_streams():
+        """Send the PMD stop command for ECG and ACC, ignoring errors."""
         for m in (hl.ECG, hl.ACC):
             with contextlib.suppress(Exception):
                 await cl.write_gatt_char(hl.PMD_CP, bytes([0x03, m]), response=True)
-    stack.push_async_callback(stop_streams)               # runs before the disconnect (exit stack is LIFO)
+
+    stack.push_async_callback(stop_streams)  # runs before the disconnect (exit stack is LIFO)
     st["client"] = cl
     print(f"H10 streaming (ECG {ecg.n}, ACC {acc.n} samples)", flush=True)
     return st
@@ -166,15 +217,52 @@ async def open_h10(a, out, stack):
 
 # ------------------------------------------------------------------------------------------------ recording
 
+
 async def ask(prompt):
+    """Ask on the console without blocking the event loop; return the stripped, lower-case answer."""
     return (await asyncio.to_thread(input, prompt)).strip().lower()
 
 
 async def one_run(a, board, h10, k, rep, p, folder):
-    """configure + record one run; returns the run record (dict)."""
-    r = dict(k=k, rep=rep, plan_row=p["row"], name=p["name"], folder=folder, seconds=p["seconds"],
-             sensors=sensors_text(p["sensors"]), cfg=p["cfg"], prompt=p["prompt"], note=p["note"], status="failed",
-             problems=[], rec_started="", board_us_start=None, pc_ns_start=None, ppg_started="", lines=[])
+    """Configure the PPG settings and record one run.
+
+    Sends CMD_PPG_CFG and checks the board's echo, starts the recording with the run's length and sensor mask, and
+    waits for "REC stopped" (sending CMD_REC_STOP if it does not come within the length + 30 s).
+
+    Args:
+        a: parsed command-line arguments.
+        board: running pc_sync_record.Board.
+        h10: open_h10() state dict, or None.
+        k: run number.
+        rep: pass number.
+        p: plan entry (see load_plan).
+        folder: runNN_<name> folder name.
+
+    Returns:
+        The run record (dict) for sweep.json; status is "failed", "refused", "recorded" or "recorded with problems".
+
+    Raises:
+        SystemExit: if the USB link is lost or the board never reports "REC stopped".
+    """
+    r = dict(
+        k=k,
+        rep=rep,
+        plan_row=p["row"],
+        name=p["name"],
+        folder=folder,
+        seconds=p["seconds"],
+        sensors=sensors_text(p["sensors"]),
+        cfg=p["cfg"],
+        prompt=p["prompt"],
+        note=p["note"],
+        status="failed",
+        problems=[],
+        rec_started="",
+        board_us_start=None,
+        pc_ns_start=None,
+        ppg_started="",
+        lines=[],
+    )
     n0 = len(board.lines)
     board.cmd(fp.make_cmd(fp.CMD_PPG_CFG, fp.ppg_cfg_v2_payload(**p["cfg"])))
     line = await board.await_line(("PPG cfg set", "PPG cfg refused"), 3, n0)
@@ -200,8 +288,10 @@ async def one_run(a, board, h10, k, rep, p, folder):
     t0, c0, nxt, stopped = time.monotonic(), dict(board.counts), 10, False
     while time.monotonic() - t0 < p["seconds"] + 30:
         if board.error:
-            raise SystemExit(f"USB connection to the board lost: {board.error} - the flash keeps what was recorded; "
-                             f"run --finish on the sweep folder")
+            raise SystemExit(
+                f"USB connection to the board lost: {board.error} - the flash keeps what was recorded; "
+                f"run --finish on the sweep folder"
+            )
         if await board.await_line("REC stopped", 0.2, n1):
             stopped = True
             break
@@ -218,13 +308,22 @@ async def one_run(a, board, h10, k, rep, p, folder):
         r["problems"].append("recording did not end by itself; stopped by command")
     r["lines"] = [l for _, _, l in board.lines[n1:] if not l.startswith(PER_PING)]
     r["ppg_started"] = next((l for l in r["lines"] if l.startswith("PPG started")), "")
-    r["problems"] += [l for l in r["lines"] if l.startswith(("PPG config problem", "PPG config refused")) or
-                      "failed to start" in l]
+    r["problems"] += [
+        l for l in r["lines"] if l.startswith(("PPG config problem", "PPG config refused")) or "failed to start" in l
+    ]
     r["status"] = "recorded" if not r["problems"] else "recorded with problems"
     return r
 
 
 async def record(a, plan, order, out, meta):
+    """Check the board, optionally connect the H10, and record every run of the order.
+
+    The board must answer STATUS in PC mode with no session running and report firmware_v2 >= MIN_FW. sweep.json is
+    rewritten after every run; timing/board_pings.csv and board_log.csv are written at the end.
+
+    Returns:
+        The (stopped) pc_sync_record.Board; its serial port is still open.
+    """
     os.makedirs(os.path.join(out, "timing"), exist_ok=True)
     board = ps.Board()
     board.start()
@@ -238,8 +337,10 @@ async def record(a, plan, order, out, meta):
     ver = re.search(r"firmware_v2 (\d+)\.(\d+)\.(\d+)", app)
     if "mode=pc" not in st0 or "session=off" not in st0 or not ver or tuple(map(int, ver.groups())) < MIN_FW:
         board.stop()
-        raise SystemExit(f"need an idle board in PC mode with firmware_v2 >= {'.'.join(map(str, MIN_FW))} "
-                         f"(board: {app or 'no APP line'} | {st0}) - flash the new firmware first")
+        raise SystemExit(
+            f"need an idle board in PC mode with firmware_v2 >= {'.'.join(map(str, MIN_FW))} "
+            f"(board: {app or 'no APP line'} | {st0}) - flash the new firmware first"
+        )
     meta["firmware"] = app
     print(f"board: {app}", flush=True)
     runs = meta["runs"]
@@ -252,8 +353,11 @@ async def record(a, plan, order, out, meta):
             for k, (rep, i) in enumerate(order, 1):
                 p = plan[i]
                 folder = f"run{k:02d}_{p['name']}"
-                print(f"\n=== run {k}/{len(order)} (pass {rep}) {p['name']}: {p['seconds']} s, "
-                      f"{sensors_text(p['sensors'])}, {cfg_diff(p['cfg'])}", flush=True)
+                print(
+                    f"\n=== run {k}/{len(order)} (pass {rep}) {p['name']}: {p['seconds']} s, "
+                    f"{sensors_text(p['sensors'])}, {cfg_diff(p['cfg'])}",
+                    flush=True,
+                )
                 if p["prompt"] or a.prompt:
                     ans = await ask(f"  {p['prompt'] or 'ready?'}  [Enter = run, s = skip, q = end the sweep] ")
                     if ans == "q":
@@ -288,8 +392,15 @@ async def record(a, plan, order, out, meta):
 
 # ------------------------------------------------------------------------------------------------ read back + score
 
+
 def finish(out, ser=None, raw=None):
-    """read the flash (or a saved dump), build runNN_* folders, align the H10, write ppg_quality.csv."""
+    """Read the flash (or a saved dump), build runNN_* folders, align the H10, write ppg_quality.csv.
+
+    Args:
+        out: sweep folder (with sweep.json).
+        ser: open serial port of the board; opened here when None and raw is not given.
+        raw: saved flash dump to use instead of reading the board.
+    """
     meta = json.load(open(os.path.join(out, "sweep.json")))
     if raw:
         stream, rep_ = open(raw, "rb").read(), {"raw_from": raw}
@@ -314,7 +425,7 @@ def finish(out, ser=None, raw=None):
     for r in meta["runs"]:
         if not r.get("rec_started"):
             continue
-        key = (r["rec_started"].split(" at ")[0] + " at ").encode()      # "REC started #k at "
+        key = (r["rec_started"].split(" at ")[0] + " at ").encode()  # "REC started #k at "
         hit = [i for i in starts if pkts[i][3].startswith(key)]
         if not hit:
             r.setdefault("problems", []).append("recording not found in the flash data")
@@ -323,16 +434,42 @@ def finish(out, ser=None, raw=None):
         i0 = hit[-1]
         i1 = next((i for i in starts if i > i0), len(pkts))
         cap = os.path.join(out, r["folder"])
-        info_run = {k: r.get(k) for k in ("k", "rep", "plan_row", "name", "seconds", "sensors", "cfg", "prompt", "note",
-                                           "status", "problems")}
-        _, info = capture_lib.build(pkts[i0:i1], OUT, "", stamp, source="flash dump (firmware v2), ppg_sweep.py",
-                                    extra_info={"sweep_run": info_run, "sweep": os.path.basename(out),
-                                                "flash_dump": dict(rep_, stream_crc_errors=fparser.crc_errors)},
-                                    cap_dir=cap)
+        info_run = {
+            k: r.get(k)
+            for k in (
+                "k",
+                "rep",
+                "plan_row",
+                "name",
+                "seconds",
+                "sensors",
+                "cfg",
+                "prompt",
+                "note",
+                "status",
+                "problems",
+            )
+        }
+        _, info = capture_lib.build(
+            pkts[i0:i1],
+            OUT,
+            "",
+            stamp,
+            source="flash dump (firmware v2), ppg_sweep.py",
+            extra_info={
+                "sweep_run": info_run,
+                "sweep": os.path.basename(out),
+                "flash_dump": dict(rep_, stream_crc_errors=fparser.crc_errors),
+            },
+            cap_dir=cap,
+        )
         d = info.get("ppg", {})
         r["ppg_frames"] = d.get("frames")
-        print(f"{r['folder']}: PPG {d.get('frames', 0)} frames, gaps {d.get('service_idx_gaps')}, exp_ovf "
-              f"{d.get('exp_ovf')}, led_compb {d.get('led1_compb')}, bad tags {d.get('bad_tags')}", flush=True)
+        print(
+            f"{r['folder']}: PPG {d.get('frames', 0)} frames, gaps {d.get('service_idx_gaps')}, exp_ovf "
+            f"{d.get('exp_ovf')}, led_compb {d.get('led1_compb')}, bad tags {d.get('bad_tags')}",
+            flush=True,
+        )
         if has_h10 and r.get("board_us_start") is not None:
             try:
                 ps.analyse(cap, src=out, board_us_start=r["board_us_start"])
@@ -353,8 +490,24 @@ def finish(out, ser=None, raw=None):
             fh.write(",".join(cols + pq.SET_COLS) + "\n")
             for q in rows:
                 fh.write(",".join(pq.fmt(q.get(c, "")) for c in cols + pq.SET_COLS) + "\n")
-        short = ["run", "rep", "pd1_dc%fs", "pd2_dc%fs", "pd1_noise_ppm", "pd2_noise_ppm", "pd1_snr_db", "pd2_snr_db",
-                 "pd1_sqi", "pd2_sqi", "cm_corr", "pd1_hr_err", "pd2_hr_err", "exp_ovf", "led_compb", "cfg"]
+        short = [
+            "run",
+            "rep",
+            "pd1_dc%fs",
+            "pd2_dc%fs",
+            "pd1_noise_ppm",
+            "pd2_noise_ppm",
+            "pd1_snr_db",
+            "pd2_snr_db",
+            "pd1_sqi",
+            "pd2_sqi",
+            "cm_corr",
+            "pd1_hr_err",
+            "pd2_hr_err",
+            "exp_ovf",
+            "led_compb",
+            "cfg",
+        ]
         print("\n" + "\t".join(short))
         for q in rows:
             print("\t".join(pq.fmt(q.get(c, "")) for c in short))
@@ -364,13 +517,17 @@ def finish(out, ser=None, raw=None):
 
 
 def main():
+    """Parse the command line, then check the plan (--dry-run), run the sweep, or --finish an earlier one."""
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("plan", nargs="?", help="plan CSV (see above)")
     ap.add_argument("--repeat", type=int, default=1, help="passes through the plan (default 1)")
     ap.add_argument("--shuffle", action="store_true", help="random order in every pass (instead of A B C / C B A)")
     ap.add_argument("--seed", type=int, help="random seed for --shuffle (default: time)")
-    ap.add_argument("--sensors", default="ppg+imu", help="board sensors for rows without a sensors column "
-                                                         "(default ppg+imu: IMU for the still-window gate)")
+    ap.add_argument(
+        "--sensors",
+        default="ppg+imu",
+        help="board sensors for rows without a sensors column (default ppg+imu: IMU for the still-window gate)",
+    )
     ap.add_argument("--prompt", action="store_true", help="wait for Enter before every run")
     ap.add_argument("--no-wait", action="store_true", help="start the first run without asking")
     ap.add_argument("--gap", type=float, default=3.0, help="seconds between runs without a prompt (default 3)")
@@ -398,11 +555,18 @@ def main():
     label = a.label or os.path.splitext(os.path.basename(a.plan))[0]
     out = os.path.join(OUT, f"ppgsweep_{re.sub(r'[^A-Za-z0-9_-]', '_', label)}_{time.strftime('%Y%m%d-%H%M%S')}")
     os.makedirs(out, exist_ok=True)
-    meta = {"plan_file": os.path.abspath(a.plan), "plan_csv": open(a.plan, encoding="utf-8-sig").read(),
-            "args": vars(a), "seed": seed if a.shuffle else None, "started": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
-            "order": [{"k": k, "rep": rep, "plan_row": plan[i]["row"], "name": plan[i]["name"]}
-                      for k, (rep, i) in enumerate(order, 1)],
-            "runs": []}
+    meta = {
+        "plan_file": os.path.abspath(a.plan),
+        "plan_csv": open(a.plan, encoding="utf-8-sig").read(),
+        "args": vars(a),
+        "seed": seed if a.shuffle else None,
+        "started": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+        "order": [
+            {"k": k, "rep": rep, "plan_row": plan[i]["row"], "name": plan[i]["name"]}
+            for k, (rep, i) in enumerate(order, 1)
+        ],
+        "runs": [],
+    }
     print(f"sweep folder: {out}", flush=True)
     board = asyncio.run(record(a, plan, order, out, meta))
     if not any(r.get("rec_started") for r in meta["runs"]):

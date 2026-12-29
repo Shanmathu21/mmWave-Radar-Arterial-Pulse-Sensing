@@ -16,6 +16,19 @@ microsecond clock, like v1. New in v2:
 
 Firmware v1 (`../firmware_v1`) is unchanged and stays the reference.
 
+## Source code and documentation
+
+| Document | Contents |
+|---|---|
+| [docs/firmware_architecture.md](docs/firmware_architecture.md) | Modules, data path, main loop, interrupts, memory, operating modes |
+| [docs/CODING_STYLE.md](docs/CODING_STYLE.md) | Coding rules for the C firmware and the host scripts, and how to check that a cleanup changes nothing |
+| [docs/CHANGELOG.md](docs/CHANGELOG.md) | Version history, with the reasons and test results behind the current settings |
+| [src/app_config.h](src/app_config.h) | All compile-time settings with their allowed ranges |
+
+Every source file starts with a Doxygen header comment, and every public function is documented in its header.
+`doxygen Doxyfile` builds the HTML API documentation into `build/doxygen/html`. Formatting: `clang-format`
+(`.clang-format`) for C, `black` (`pyproject.toml`) for Python.
+
 ## Field procedure: timed recording (one activity = one power-up)
 
 The study protocol (static / walk / run, 8 min each, per subject; session sheet) is in

@@ -47,30 +47,34 @@ FW2 = os.path.dirname(HOST)
 DEFAULT_OUT = os.path.join(FW2, "captures", "beamform")
 DEFAULT_CAL = os.path.join(HOST, "beamform_cal.json")
 C0 = 299792458.0
-PULSE_BAND = (0.75, 5.0)            # Hz, the paper's band-pass
-HR_BAND = (0.75, 3.5)               # Hz = 45-210 bpm
+PULSE_BAND = (0.75, 5.0)  # Hz, the paper's band-pass
+HR_BAND = (0.75, 3.5)  # Hz = 45-210 bpm
 RX_NAMES = ("RX1", "RX2", "RX3")
 PAIRS = (("A", 0, 2), ("B", 1, 2))  # (pair, other, reference): A = RX1 vs RX3, B = RX2 vs RX3
-D_LAMBDA = 0.5                      # assumed RX spacing in wavelengths
-ANGLE_OK_DEG = 10.0                 # the paper's placement rule
-MOTION_DPS = 1.0                    # gyro RMS above this marks a window as moving: about twice the still-arm level
-                                    # (0.4-0.6 deg/s worn and still, 0.15 deg/s on the table, rehearsals 2026-12-11)
-ARTIFACT_X = 4.0                    # spectrum segments with pulse-band power over 4x the median are left out
-FIT_WINDOWS = 30                    # circle fits averaged (the paper: the last 30)
-FAR_BIN = 40                        # about 1.1 m: an empty bin where receiver noise should dominate
+D_LAMBDA = 0.5  # assumed RX spacing in wavelengths
+ANGLE_OK_DEG = 10.0  # the paper's placement rule
+MOTION_DPS = 1.0  # gyro RMS above this marks a window as moving: about twice the still-arm level
+# (0.4-0.6 deg/s worn and still, 0.15 deg/s on the table, rehearsals 2026-12-11)
+ARTIFACT_X = 4.0  # spectrum segments with pulse-band power over 4x the median are left out
+FIT_WINDOWS = 30  # circle fits averaged (the paper: the last 30)
+FAR_BIN = 40  # about 1.1 m: an empty bin where receiver noise should dominate
 
 
 # ----------------------------------------------------------------------------------------------- helpers
 
+
 def db(x):
+    """Power ratio in dB, 10 log10(x), with x floored at 1e-30."""
     return 10.0 * np.log10(np.maximum(np.asarray(x, dtype=float), 1e-30))
 
 
 def wrap(p):
+    """Wrap phases (rad) to [-pi, pi)."""
     return (np.asarray(p) + np.pi) % (2 * np.pi) - np.pi
 
 
 def u_to_deg(u):
+    """Angle in degrees of a direction cosine u (arcsin, with u clipped to [-1, 1])."""
     return float(np.degrees(np.arcsin(np.clip(u, -1.0, 1.0))))
 
 
@@ -80,6 +84,7 @@ def pair_u(M, o, r):
 
 
 def quad(w, M):
+    """Real part of the quadratic form w^H M w (the power of beam w for the covariance M)."""
     return float(np.real(np.conj(w) @ M @ w))
 
 
@@ -97,6 +102,14 @@ def detrend(x):
 
 
 def parse_bins(text):
+    """Parse a range-bin list such as "1-6" or "1,3,5-7" (argparse type for --bins).
+
+    Returns:
+        Sorted list of the distinct bin indices.
+
+    Raises:
+        argparse.ArgumentTypeError: If the list is empty or has a negative bin.
+    """
     out = set()
     for part in str(text).split(","):
         part = part.strip()
@@ -111,31 +124,57 @@ def parse_bins(text):
 
 
 def parse_span(text):
+    """Parse "LO-HI" into a (lo, hi) pair of floats."""
     a, b = str(text).split("-", 1)
     return float(a), float(b)
 
 
 def noise_band(fs, text=None):
+    """Noise band of the pulse-band SNR.
+
+    Args:
+        fs: Frame rate, frames/s.
+        text: "LO-HI" in Hz (--noise-band); default max(6, 0.1 fs) to 0.45 fs, i.e. 20-90 Hz at 200 frames/s.
+
+    Returns:
+        (lo, hi) in Hz.
+
+    Raises:
+        SystemExit: If the band does not lie above PULSE_BAND and below the Nyquist frequency.
+    """
     lo, hi = parse_span(text) if text else (max(6.0, 0.1 * fs), 0.45 * fs)
     if not PULSE_BAND[1] < lo < hi <= fs / 2:
-        raise SystemExit(f"noise band {lo:g}-{hi:g} Hz does not fit between {PULSE_BAND[1]} Hz and "
-                         f"the Nyquist frequency {fs / 2:.1f} Hz")
+        raise SystemExit(
+            f"noise band {lo:g}-{hi:g} Hz does not fit between {PULSE_BAND[1]} Hz and "
+            f"the Nyquist frequency {fs / 2:.1f} Hz"
+        )
     return lo, hi
 
 
 # ----------------------------------------------------------------------------------------------- captures
 
+
 def capture_label(path):
+    """Report name of a capture: its path below the last "captures" folder joined with "__", else its folder name."""
     parts = os.path.normpath(os.path.abspath(path)).split(os.sep)
     if "captures" in parts[:-1]:
         k = len(parts) - 1 - parts[::-1].index("captures")
-        return "__".join(parts[k + 1:])
+        return "__".join(parts[k + 1 :])
     return parts[-1]
 
 
 def find_captures(paths):
-    """Capture folders holding RadarIfxAvian_00/radar.npy, searched below each path. A path may hold
-    wildcards ("captures/bfwrist_*"), so the same command works in PowerShell and bash."""
+    """Capture folders holding RadarIfxAvian_00/radar.npy, searched below each path.
+
+    A path may hold wildcards ("captures/bfwrist_*"), so the same command works in PowerShell and bash. Folders
+    named "beamform" (the report folder) are not searched.
+
+    Returns:
+        Sorted list of distinct capture folders (absolute paths).
+
+    Raises:
+        SystemExit: If a path matches no folder or no capture is found.
+    """
     found, folders = [], []
     for p in paths:
         hits = [h for h in (sorted(glob.glob(p)) if any(ch in p for ch in "*?[") else [p]) if os.path.isdir(h)]
@@ -156,7 +195,27 @@ def find_captures(paths):
 
 
 class Capture:
+    """One capture folder: radar data, chirp settings, frame times and (if present) the gyro data.
+
+    Attributes:
+        path: Capture folder.
+        label: Report name (capture_label).
+        radar: RadarIfxAvian_00/radar.npy, memory-mapped, shape (frames, 3, chirps, samples).
+        n_frames, n_chirps, n_samples: Dimensions of radar.
+        f0, f1: Chirp start and end frequency, Hz.
+        lam: Wavelength at the centre frequency, m.
+        bin_m: Range per FFT bin, m.
+        t_us: Frame times, us (radar_timestamps_us.npy, or made from the configured frame time).
+        frame_s: Frame period, s (median of the timestamps, or the configured value).
+        imu: (timestamps in us, gyro (N, 3) in deg/s) from Bmi270_00/, or None.
+    """
+
     def __init__(self, path):
+        """Load the capture at path.
+
+        Raises:
+            SystemExit: If radar.npy is not (frames, 3, chirps, samples) or the timestamps do not match the frames.
+        """
         self.path = path
         self.label = capture_label(path)
         rd = os.path.join(path, "RadarIfxAvian_00")
@@ -168,7 +227,7 @@ class Capture:
         self.n_frames, _, self.n_chirps, self.n_samples = self.radar.shape
         self.f0, self.f1 = float(cfg["start_frequency_Hz"]), float(cfg["end_frequency_Hz"])
         self.lam = C0 / (0.5 * (self.f0 + self.f1))
-        self.bin_m = C0 / (2 * (self.f1 - self.f0))      # range per FFT bin
+        self.bin_m = C0 / (2 * (self.f1 - self.f0))  # range per FFT bin
         frame_cfg = float(cfg["frame_repetition_time_s"])
         ts = os.path.join(path, "radar_timestamps_us.npy")
         if os.path.exists(ts):
@@ -183,7 +242,7 @@ class Capture:
         imd = os.path.join(path, "Bmi270_00")
         f_imu, f_its = os.path.join(imd, "imu.npy"), os.path.join(imd, "imu_timestamps_us.npy")
         if os.path.exists(f_imu) and os.path.exists(f_its):
-            scale = 65.536
+            scale = 65.536  # gyro LSB per deg/s, used if config.json does not give gyr_lsb_per_dps
             try:
                 with open(os.path.join(imd, "config.json")) as fh:
                     scale = float(json.load(fh)["gyr_lsb_per_dps"])
@@ -195,7 +254,17 @@ class Capture:
 
 
 def pick_segment(cap, t0=None, t1=None):
-    """Longest gap-free run of frames inside [t0, t1] (s after the first frame): i0, i1, gaps, fs."""
+    """Longest gap-free run of frames inside [t0, t1] (s after the first frame).
+
+    A gap is a frame interval longer than 1.5 frame periods.
+
+    Returns:
+        (i0, i1, gaps, fs): the frame slice [i0, i1), the number of gaps inside [t0, t1], and the frame rate of the
+        run in frames/s.
+
+    Raises:
+        SystemExit: If fewer than two frames lie inside [t0, t1].
+    """
     t = (cap.t_us - cap.t_us[0]) / 1e6
     sel = np.ones(cap.n_frames, bool)
     if t0 is not None:
@@ -215,6 +284,7 @@ def pick_segment(cap, t0=None, t1=None):
 
 # ----------------------------------------------------------------------------------------------- signal steps
 
+
 def dft_matrix(n, bins):
     """x @ E = Hann-windowed DFT at the given bins, scaled so a sine of amplitude A on a bin reads |X| = A."""
     w = hann(n)
@@ -223,18 +293,27 @@ def dft_matrix(n, bins):
 
 
 def range_bins(radar, i0, i1, bins, mean_removal=True, chunk=2000):
-    """Complex range-bin values (frames, rx, chirps, bins) of radar[i0:i1] (raw uint16 ADC frames)."""
+    """Complex range-bin values (frames, rx, chirps, bins) of radar[i0:i1] (raw uint16 ADC frames).
+
+    Args:
+        radar: Raw frames (frames, rx, chirps, samples).
+        i0, i1: Frame slice.
+        bins: Range bins to compute (dft_matrix).
+        mean_removal: Subtract each chirp's mean; if False, subtract 2048 only.
+        chunk: Frames converted per block.
+    """
     E = dft_matrix(radar.shape[-1], bins)
     out = np.empty((i1 - i0,) + radar.shape[1:3] + (len(bins),), np.complex64)
     for a in range(i0, i1, chunk):
         b = min(a + chunk, i1)
         x = np.asarray(radar[a:b], dtype=np.float32)
         x -= x.mean(axis=-1, keepdims=True) if mean_removal else np.float32(2048.0)
-        out[a - i0:b - i0] = x @ E
+        out[a - i0 : b - i0] = x @ E
     return out
 
 
 def seg_starts(N, nseg):
+    """Start indices of the Welch segments: length nseg, 50 % overlap, within N samples."""
     return list(range(0, N - nseg + 1, max(1, nseg // 2)))
 
 
@@ -266,7 +345,7 @@ def band_cov(x, fs, bands, seg_s, split=False, starts=None):
                 h = 1
             else:
                 continue
-        F = np.fft.fft(detrend(x[:, st:st + nseg]) * w, axis=1)
+        F = np.fft.fft(detrend(x[:, st : st + nseg]) * w, axis=1)
         for bi, m in enumerate(masks):
             Fb = F[:, m]
             acc[h][bi] += Fb @ Fb.conj().T / m.sum()
@@ -285,25 +364,31 @@ def bandpass(x, fs, lo, hi, edge=0.25, pad_s=4.0):
     x = detrend(np.asarray(x))
     n = x.shape[-1]
     p = max(1, min(int(pad_s * fs), n - 2))
-    xp = np.concatenate([x[..., p:0:-1], x, x[..., -2:-p - 2:-1]], axis=-1)
+    xp = np.concatenate([x[..., p:0:-1], x, x[..., -2 : -p - 2 : -1]], axis=-1)
     f = np.abs(np.fft.fftfreq(xp.shape[-1], 1.0 / fs))
     r = np.clip(np.minimum(f - (lo - edge / 2), (hi + edge / 2) - f) / edge, 0.0, 1.0)
-    y = np.fft.ifft(np.fft.fft(xp, axis=-1) * (0.5 - 0.5 * np.cos(np.pi * r)), axis=-1)[..., p:p + n]
+    y = np.fft.ifft(np.fft.fft(xp, axis=-1) * (0.5 - 0.5 * np.cos(np.pi * r)), axis=-1)[..., p : p + n]
     return y if np.iscomplexobj(x) else y.real
 
 
 def psd_real(x, fs, seg_s=16.0, keep=None):
-    """Welch PSD of a real signal (4x zero padding). keep: still samples - only segments fully inside it
-    (all if none are). Segments with power in HR_BAND over ARTIFACT_X x the median are left out."""
+    """Welch PSD of a real signal (4x zero padding).
+
+    keep: still samples - only segments fully inside it are used (all segments if none are). Segments with power
+    in HR_BAND over ARTIFACT_X x the median are left out (when at least 4 segments exist and 2 remain).
+
+    Returns:
+        (f, psd): frequencies in Hz (rfft grid) and the PSD at those frequencies.
+    """
     n = len(x)
     nseg = min(n, int(round(seg_s * fs)))
     w = hann(nseg)
     nfft = 1 << int(math.ceil(math.log2(nseg)) + 2)
     f = np.fft.rfftfreq(nfft, 1.0 / fs)
     starts = seg_starts(n, nseg)
-    if keep is not None and any(keep[s:s + nseg].all() for s in starts):
-        starts = [s for s in starts if keep[s:s + nseg].all()]
-    specs = [np.abs(np.fft.rfft(detrend(x[s:s + nseg]) * w, nfft)) ** 2 for s in starts]
+    if keep is not None and any(keep[s : s + nseg].all() for s in starts):
+        starts = [s for s in starts if keep[s : s + nseg].all()]
+    specs = [np.abs(np.fft.rfft(detrend(x[s : s + nseg]) * w, nfft)) ** 2 for s in starts]
     if len(specs) >= 4:
         hb = (f >= HR_BAND[0]) & (f <= HR_BAND[1])
         pw = np.array([sp[hb].sum() for sp in specs])
@@ -325,6 +410,7 @@ def hr_from_psd(f, p, band=HR_BAND):
 
 # ----------------------------------------------------------------------------------------------- arrays
 
+
 def steer2(u):
     """Two-element steering vectors [ref, other] (2, G) for direction cosines u."""
     u = np.asarray(u, float)
@@ -341,11 +427,15 @@ def doa_spectra(R, u):
     _, V = np.linalg.eigh(Rl)
     es = V[:, -1:]
     ap = (es @ es.conj().T) @ a
-    form = lambda A, M, B: np.einsum("ig,ij,jg->g", A.conj(), M, B).real
+    form = lambda A, M, B: np.einsum("ig,ij,jg->g", A.conj(), M, B).real  # A[:, g]^H M B[:, g] for every g
     aRa = form(a, Ri, a)
     w = (Ri @ ap) / aRa
-    return {"bartlett": form(a, Rl, a) / 2.0, "mvdr": 1.0 / aRa, "esbm": form(w, Rl, w),
-            "eq18": 1.0 / np.maximum(form(ap, Ri, ap), 1e-300)}
+    return {
+        "bartlett": form(a, Rl, a) / 2.0,
+        "mvdr": 1.0 / aRa,
+        "esbm": form(w, Rl, w),
+        "eq18": 1.0 / np.maximum(form(ap, Ri, ap), 1e-300),
+    }
 
 
 def das_grid(Sp, Sn, n=41):
@@ -384,6 +474,7 @@ def cross_val(half1, half2):
 
 # ----------------------------------------------------------------------------------------------- displacement
 
+
 def taubin(x, y):
     """Chernov's Taubin circle fit (Newton; the paper's Algorithm 4): centre x, centre y, radius."""
     xm, ym = x.mean(), y.mean()
@@ -418,46 +509,67 @@ def taubin(x, y):
 
 
 def robust_p2p(d, fs, win_s=2.0):
+    """Robust peak-to-peak size: median over win_s windows of the 95th minus the 5th percentile."""
     L = int(round(win_s * fs))
     m = len(d) // L
-    seg = d[:m * L].reshape(m, L)
+    seg = d[: m * L].reshape(m, L)
     return float(np.median(np.percentile(seg, 95, axis=1) - np.percentile(seg, 5, axis=1)))
 
 
 def displacement(y, fs, lam, keep=None):
-    """The paper's steps: a Taubin circle fit per 1-s window, centre averaged over the last 30 fits (we
-    take the median, so a nearly straight arc cannot throw it), phase = unwrapped angle about that centre,
-    band-pass 0.75-5 Hz (zero-phase FFT filter here; the paper used a Butterworth), x lambda/(4 pi).
-    keep: still samples, used for the spectrum (heart rate)."""
+    """Pulse displacement with the paper's circle-fit steps.
+
+    A Taubin circle fit per 1-s window, centre averaged over the last 30 fits (we take the median, so a nearly
+    straight arc cannot throw it), phase = unwrapped angle about that centre, band-pass 0.75-5 Hz (zero-phase FFT
+    filter here; the paper used a Butterworth), x lambda/(4 pi).
+
+    Args:
+        y: Complex slow-time signal of one channel or beam.
+        fs: Frame rate, frames/s.
+        lam: Wavelength, m.
+        keep: Still samples, used for the spectrum (heart rate).
+
+    Returns:
+        Dict with the displacement (um), its robust p2p, the heart rate and peak height from its spectrum, the I/Q
+        arc per second, the fitted radius, the spread of the fit centres relative to the radius, and the spectrum.
+    """
     L = int(round(fs))
     nw = len(y) // L
-    y = np.asarray(y[:nw * L], complex)
+    y = np.asarray(y[: nw * L], complex)
     sc = float(np.std(y)) or 1.0
     fits = np.full((nw, 3), np.nan)
     with np.errstate(all="ignore"):
         for k in range(nw):
-            seg = y[k * L:(k + 1) * L] / sc
+            seg = y[k * L : (k + 1) * L] / sc
             r = taubin(seg.real.astype(float), seg.imag.astype(float))
             if all(np.isfinite(r)):
                 fits[k] = r
     fits *= sc
     ph = np.empty(nw * L)
     for k in range(nw):
-        f = fits[max(0, k - FIT_WINDOWS + 1):k + 1]
+        f = fits[max(0, k - FIT_WINDOWS + 1) : k + 1]
         c = complex(np.nanmedian(f[:, 0]), np.nanmedian(f[:, 1])) if np.isfinite(f[:, 0]).any() else 0j
-        ph[k * L:(k + 1) * L] = np.angle(y[k * L:(k + 1) * L] - c)
+        ph[k * L : (k + 1) * L] = np.angle(y[k * L : (k + 1) * L] - c)
     ph = np.unwrap(ph)
     d_um = bandpass(ph, fs, *PULSE_BAND) * lam / (4 * np.pi) * 1e6
-    f, p = psd_real(d_um, fs, seg_s=min(16.0, len(d_um) / fs / 2), keep=None if keep is None else keep[:len(d_um)])
+    f, p = psd_real(d_um, fs, seg_s=min(16.0, len(d_um) / fs / 2), keep=None if keep is None else keep[: len(d_um)])
     hr, prom = hr_from_psd(f, p)
     # How far apart the 1-s fits put the centre, relative to the radius. With a short, noisy arc the
     # centre is poorly defined, and so is the um scale (2026-12-12, eval kit at the wrist: 1-4x).
     cs = (fits[:, 0] + 1j * fits[:, 1])[np.isfinite(fits[:, 0])]
     rad = float(np.nanmedian(fits[:, 2])) if np.isfinite(fits[:, 2]).any() else float("nan")
     spread = float(np.std(cs)) / rad if len(cs) > 1 and rad > 0 else float("nan")
-    return {"disp_um": d_um, "p2p_um": robust_p2p(d_um, fs), "hr_bpm": hr, "hr_peak_db": prom,
-            "arc_deg_per_s": float(np.median(np.degrees(np.ptp(ph.reshape(nw, L), axis=1)))),
-            "radius": rad, "centre_spread": spread, "f": f, "psd": p}
+    return {
+        "disp_um": d_um,
+        "p2p_um": robust_p2p(d_um, fs),
+        "hr_bpm": hr,
+        "hr_peak_db": prom,
+        "arc_deg_per_s": float(np.median(np.degrees(np.ptp(ph.reshape(nw, L), axis=1)))),
+        "radius": rad,
+        "centre_spread": spread,
+        "f": f,
+        "psd": p,
+    }
 
 
 def pulse_axis(y, fs, keep=None, prev=None):
@@ -467,10 +579,21 @@ def pulse_axis(y, fs, keep=None, prev=None):
     point along a short arc, which is almost a straight line. The result is in LSB; its sign follows `prev`
     (the previous axis), otherwise it is arbitrary. The heart rate comes from this waveform, so it does not
     depend on the circle fit, which at the wrist often cannot place the centre (see displacement's
-    centre_spread). keep: still samples, used for the axis and the spectrum."""
+    centre_spread).
+
+    Args:
+        y: Complex slow-time signal of one channel or beam.
+        fs: Frame rate, frames/s.
+        keep: Still samples, used for the axis (if more than fs of them) and the spectrum.
+        prev: Previous axis, to keep the sign.
+
+    Returns:
+        Dict with the waveform, the axis, heart rate and peak height, robust p2p (LSB), the fraction of the band
+        power on the axis, and the spectrum.
+    """
     yb = bandpass(np.asarray(y), fs, *PULSE_BAND)
     Z = np.stack([yb.real, yb.imag])
-    k = None if keep is None else keep[:Z.shape[1]]
+    k = None if keep is None else keep[: Z.shape[1]]
     Zk = Z[:, k] if k is not None and k.sum() > fs else Z
     ev, V = np.linalg.eigh(Zk @ Zk.T / Zk.shape[1])
     v = V[:, -1]
@@ -479,12 +602,31 @@ def pulse_axis(y, fs, keep=None, prev=None):
     s = v @ Z
     f, p = psd_real(s, fs, seg_s=min(16.0, len(s) / fs / 2), keep=k)
     hr, prom = hr_from_psd(f, p)
-    return {"wave": s, "axis": v, "hr_bpm": hr, "hr_peak_db": prom, "p2p_lsb": robust_p2p(s, fs),
-            "axis_frac": float(ev[-1] / max(float(ev.sum()), 1e-30)), "f": f, "psd": p}
+    return {
+        "wave": s,
+        "axis": v,
+        "hr_bpm": hr,
+        "hr_peak_db": prom,
+        "p2p_lsb": robust_p2p(s, fs),
+        "axis_frac": float(ev[-1] / max(float(ev.sum()), 1e-30)),
+        "f": f,
+        "psd": p,
+    }
 
 
 def motion_windows(cap, i0, n, win):
-    """Gyro RMS (deg/s, bias removed) in each analysis window, or None without IMU data."""
+    """Gyro RMS (deg/s, bias removed) in each analysis window, or None without IMU data.
+
+    Args:
+        cap: Capture.
+        i0: First frame of the analysed segment.
+        n: Number of frames in the segment.
+        win: Window length, frames.
+
+    Returns:
+        One value per full window (None for a window with fewer than 5 IMU samples), or None if the segment has
+        fewer than 20 IMU samples or the capture has no IMU data.
+    """
     if cap.imu is None:
         return None
     its, g = cap.imu
@@ -501,19 +643,33 @@ def motion_windows(cap, i0, n, win):
 
 # ----------------------------------------------------------------------------------------------- wrist analysis
 
+
 def bin_scores(x, fs, bands, seg_s, starts=None, keep=None):
-    """Scores of one range bin; x = (3, n) chirp-averaged slow-time values of RX1-RX3."""
+    """Scores of one range bin; x = (3, n) chirp-averaged slow-time values of RX1-RX3.
+
+    Returns:
+        Dict with the per-RX pulse-band SNR, the best steered beam, the max-SNR beam (in-sample and
+        cross-validated) and its weights, and per antenna pair the pulse-band angle, coherence and raw (static)
+        angle. Keys starting with "_" hold arrays for later steps and are left out of the report.
+    """
     Sp, Sn = band_cov(x, fs, bands, seg_s, starts=starts)
     w, lam = maxsnr(Sp, Sn)
     g, das = das_grid(Sp, Sn)
     ia, ib = np.unravel_index(int(np.argmax(das)), das.shape)
     xs = x if keep is None else x[:, keep]
     R = xs @ xs.conj().T / xs.shape[1]
-    out = {"snr_rx_db": [float(v) for v in db(np.diag(Sp).real / np.diag(Sn).real)],
-           "steered_db": float(das[ia, ib]), "steered_u": [float(g[ia]), float(g[ib])],
-           "beam_db": float(db(lam)), "beam_cv_db": cross_val(*band_cov(x, fs, bands, seg_s, split=True, starts=starts)),
-           "beam_weights": [[float(abs(v)), float(np.degrees(np.angle(v)))] for v in w],
-           "_w": w, "_Sp": Sp, "_Sn": Sn, "_das": (g, das)}
+    out = {
+        "snr_rx_db": [float(v) for v in db(np.diag(Sp).real / np.diag(Sn).real)],
+        "steered_db": float(das[ia, ib]),
+        "steered_u": [float(g[ia]), float(g[ib])],
+        "beam_db": float(db(lam)),
+        "beam_cv_db": cross_val(*band_cov(x, fs, bands, seg_s, split=True, starts=starts)),
+        "beam_weights": [[float(abs(v)), float(np.degrees(np.angle(v)))] for v in w],
+        "_w": w,
+        "_Sp": Sp,
+        "_Sn": Sn,
+        "_das": (g, das),
+    }
     for name, o, r in PAIRS:
         out["pulse_" + name] = u_to_deg(pair_u(Sp, o, r))
         out["coh_" + name] = float(abs(Sp[o, r]) / np.sqrt(Sp[o, o].real * Sp[r, r].real))
@@ -522,6 +678,19 @@ def bin_scores(x, fs, bands, seg_s, starts=None, keep=None):
 
 
 def analyze_wrist(cap, opt, cal):
+    """Wrist analysis of one capture: range-bin scan, beams, angles, chirp test, per-window timeline and pulse.
+
+    Args:
+        cap: Capture to analyse.
+        opt: Parsed command-line options (t0, t1, bins, noise_band, win, no_mean are used).
+        cal: RX calibration from load_cal, or None.
+
+    Returns:
+        (res, charts): the result dict (printed by print_wrist, saved as JSON) and the chart data of the HTML report.
+
+    Raises:
+        SystemExit: With less than 6 s of gap-free radar data or no usable range bins.
+    """
     i0, i1, n_gaps, fs = pick_segment(cap, opt.t0, opt.t1)
     n = i1 - i0
     dur = n / fs
@@ -543,11 +712,12 @@ def analyze_wrist(cap, opt, cal):
     all_bins = sorted(set(prof_bins) | set(an_bins) | set(far))
     col = {b: k for k, b in enumerate(all_bins)}
 
-    X = range_bins(cap.radar, i0, i1, all_bins, not opt.no_mean)      # (n, rx, chirps, bins)
+    # Range bins of the segment; with a calibration, RX1 and RX2 are phase-corrected against RX3.
+    X = range_bins(cap.radar, i0, i1, all_bins, not opt.no_mean)  # (n, rx, chirps, bins)
     if cal:
         X[:, 0] *= np.complex64(np.exp(-1j * cal["phase_A_rad"]))
         X[:, 1] *= np.complex64(np.exp(-1j * cal["phase_B_rad"]))
-    S = np.ascontiguousarray(X.mean(axis=2).transpose(1, 2, 0))     # (rx, bins, n), chirps averaged
+    S = np.ascontiguousarray(X.mean(axis=2).transpose(1, 2, 0))  # (rx, bins, n), chirps averaged
     static_db = db(np.mean(np.abs(S.mean(axis=2)) ** 2, axis=0))
 
     # Which Welch segments the spectra use: (1) none that overlap a moving window (gyro), when enough
@@ -563,31 +733,39 @@ def analyze_wrist(cap, opt, cal):
     if moving_w:
         km = np.ones(n, bool)
         for k in moving_w:
-            km[k * win:(k + 1) * win if k < nwin - 1 else n] = False
-        still_starts = [s for s in starts if km[s:s + nseg].all()]
+            km[k * win : (k + 1) * win if k < nwin - 1 else n] = False
+        still_starts = [s for s in starts if km[s : s + nseg].all()]
         if starts_usable(still_starts, n, nseg):
             keep, starts = km, still_starts
             notes.append(f"motion in {len(moving_w)} of {nwin} windows: left out of the spectra")
         else:
-            notes.append(f"motion in {len(moving_w)} of {nwin} windows and too little still data: the scores "
-                         "include motion (use --t0/--t1 for a still part)")
+            notes.append(
+                f"motion in {len(moving_w)} of {nwin} windows and too little still data: the scores "
+                "include motion (use --t0/--t1 for a still part)"
+            )
     xa = S[:, [col[k] for k in an_bins]].reshape(3 * len(an_bins), n)
     fseg = np.abs(np.fft.fftfreq(nseg, 1.0 / fs))
     pband = (fseg >= PULSE_BAND[0]) & (fseg <= PULSE_BAND[1])
-    pw = np.array([np.sum(np.abs(np.fft.fft(detrend(xa[:, s:s + nseg]) * hann(nseg), axis=1)[:, pband]) ** 2)
-                   for s in starts])
+    pw = np.array(
+        [np.sum(np.abs(np.fft.fft(detrend(xa[:, s : s + nseg]) * hann(nseg), axis=1)[:, pband]) ** 2) for s in starts]
+    )
     good = [s for s, p in zip(starts, pw) if p <= ARTIFACT_X * np.median(pw)]
     n_art = len(starts) - len(good)
     if n_art and starts_usable(good, n, nseg):
         starts = good
-        notes.append(f"{n_art} spectrum segment(s) left out: pulse-band power over {ARTIFACT_X:g}x the median "
-                     "(strap/skin settling or a bump)")
+        notes.append(
+            f"{n_art} spectrum segment(s) left out: pulse-band power over {ARTIFACT_X:g}x the median "
+            "(strap/skin settling or a bump)"
+        )
     else:
         n_art = 0
-    analysed = (f"{len(starts)} of {len(seg_starts(n, nseg))} segments of {nseg / fs:.0f} s"
-                + (", moving windows left out" if keep is not None else "")
-                + (f", {n_art} artifact segment(s) left out" if n_art else ""))
+    analysed = (
+        f"{len(starts)} of {len(seg_starts(n, nseg))} segments of {nseg / fs:.0f} s"
+        + (", moving windows left out" if keep is not None else "")
+        + (f", {n_art} artifact segment(s) left out" if n_art else "")
+    )
 
+    # Range-bin scan: the best bin has the highest cross-validated max-SNR beam.
     scan = []
     for b in an_bins:
         d = bin_scores(S[:, col[b]], fs, bands, seg_s, starts, keep)
@@ -600,10 +778,12 @@ def analyze_wrist(cap, opt, cal):
     best_rx = int(np.argmax(best["snr_rx_db"]))
     single = max((d["snr_rx_db"][r], d["bin"], r) for d in scan for r in range(3))
 
+    # Joint beam over all antennas and analysis bins.
     xj = S[:, [col[k] for k in an_bins]].reshape(3 * len(an_bins), n)
     joint_db = float(db(maxsnr(*band_cov(xj, fs, bands, seg_s, starts=starts))[1]))
     joint_cv = cross_val(*band_cov(xj, fs, bands, seg_s, split=True, starts=starts))
 
+    # Chirp averaging: SNR per chirp vs the average, and the noise split into receiver and frame-level parts.
     chirps = None
     if cap.n_chirps > 1:
         per, beam0 = [], None
@@ -612,27 +792,42 @@ def analyze_wrist(cap, opt, cal):
             per.append([float(v) for v in db(np.diag(Spc).real / np.diag(Snc).real)])
             if c == 0:
                 beam0 = float(db(quad(w, Spc) / quad(w, Snc)))
-        chirps = {"rx": RX_NAMES[best_rx], "per_chirp_db": [p[best_rx] for p in per],
-                  "avg_db": best["snr_rx_db"][best_rx], "gain_db": best["snr_rx_db"][best_rx] - per[0][best_rx],
-                  "beam_chirp0_db": beam0, "beam_gain_db": best["beam_db"] - beam0,
-                  "expected_db": float(db(cap.n_chirps))}
+        chirps = {
+            "rx": RX_NAMES[best_rx],
+            "per_chirp_db": [p[best_rx] for p in per],
+            "avg_db": best["snr_rx_db"][best_rx],
+            "gain_db": best["snr_rx_db"][best_rx] - per[0][best_rx],
+            "beam_chirp0_db": beam0,
+            "beam_gain_db": best["beam_db"] - beam0,
+            "expected_db": float(db(cap.n_chirps)),
+        }
 
-        def level(x):                                   # mean PSD in the noise band, dB re 1 LSB^2/Hz
+        def level(x):  # mean PSD in the noise band, dB re 1 LSB^2/Hz
             return float(db(band_cov(x[None, :], fs, bands, seg_s, starts=starts)[1][0, 0].real))
 
         # receiver noise = the part that differs from chirp to chirp: (chirp 0 - chirp 1) / sqrt 2
         rxn = [level((X[:, r, 0, col[b]] - X[:, r, 1, col[b]]) / np.sqrt(2)) for r in range(3)]
         one = [level(X[:, r, 0, col[b]]) for r in range(3)]
-        chirps.update(receiver_noise_db=rxn, noise_one_chirp_db=one,
-                      noise_avg_db=[level(S[r, col[b]]) for r in range(3)],
-                      frame_noise_excess_db=float(np.mean([o - r for o, r in zip(one, rxn)])))
+        chirps.update(
+            receiver_noise_db=rxn,
+            noise_one_chirp_db=one,
+            noise_avg_db=[level(S[r, col[b]]) for r in range(3)],
+            frame_noise_excess_db=float(np.mean([o - r for o, r in zip(one, rxn)])),
+        )
         if far:
-            chirps.update(far_bin=FAR_BIN, far_avg_gain_db=float(np.mean(
-                [level(X[:, r, 0, col[FAR_BIN]]) - level(S[r, col[FAR_BIN]]) for r in range(3)])))
+            chirps.update(
+                far_bin=FAR_BIN,
+                far_avg_gain_db=float(
+                    np.mean([level(X[:, r, 0, col[FAR_BIN]]) - level(S[r, col[FAR_BIN]]) for r in range(3)])
+                ),
+            )
         if chirps["frame_noise_excess_db"] > 3.0:
-            notes.append(f"in bin {b} the noise band is {chirps['frame_noise_excess_db']:.1f} dB above the receiver noise "
-                         "and shared by the chirps of a frame, so averaging chirps removes little of it")
+            notes.append(
+                f"in bin {b} the noise band is {chirps['frame_noise_excess_db']:.1f} dB above the receiver noise "
+                "and shared by the chirps of a frame, so averaging chirps removes little of it"
+            )
 
+    # Spatial spectra of both antenna pairs in the best bin (raw snapshots and pulse band).
     theta = np.arange(-90.0, 90.001, 0.25)
     u = np.sin(np.radians(theta))
     doa, doa_plot = {}, {"theta": theta[::4].tolist()}
@@ -645,6 +840,7 @@ def analyze_wrist(cap, opt, cal):
         doa_plot[name] = {m: np.maximum(db(v / v.max()), -40.0)[::4].tolist() for m, v in sp.items()}
         doa_plot[name].update(pulse_deg=best["pulse_" + name], static_deg=best["static_" + name])
 
+    # Per-window SNR, angles and motion.
     xp = bandpass(xb, fs, *PULSE_BAND)
     timeline = []
     for k in range(nwin):
@@ -652,57 +848,92 @@ def analyze_wrist(cap, opt, cal):
         R = xb[:, sl] @ xb[:, sl].conj().T / win
         P = xp[:, sl] @ xp[:, sl].conj().T / win
         Spw, Snw = band_cov(xb[:, sl], fs, bands, opt.win)
-        rec = {"t_s": (k + 0.5) * win / fs, "snr_rx_db": [float(v) for v in db(np.diag(Spw).real / np.diag(Snw).real)],
-               "snr_beam_db": float(db(quad(w, Spw) / quad(w, Snw))), "motion_dps": mot[k] if mot else None}
+        rec = {
+            "t_s": (k + 0.5) * win / fs,
+            "snr_rx_db": [float(v) for v in db(np.diag(Spw).real / np.diag(Snw).real)],
+            "snr_beam_db": float(db(quad(w, Spw) / quad(w, Snw))),
+            "motion_dps": mot[k] if mot else None,
+        }
         for name, o, r in PAIRS:
             rec["static_" + name] = u_to_deg(pair_u(R, o, r))
             rec["pulse_" + name] = u_to_deg(pair_u(P, o, r))
         timeline.append(rec)
     still = [t for t in timeline if t["motion_dps"] is None or t["motion_dps"] <= MOTION_DPS]
-    motion_text = ("no IMU data" if mot is None else
-                   f"{len(moving_w)} of {len(timeline)} windows over {MOTION_DPS:g} deg/s gyro RMS")
+    motion_text = (
+        "no IMU data"
+        if mot is None
+        else f"{len(moving_w)} of {len(timeline)} windows over {MOTION_DPS:g} deg/s gyro RMS"
+    )
 
     def spread(key):
+        """Median and IQR of a timeline value over the still windows (all windows if none is still)."""
         v = np.array([t[key] for t in (still or timeline)])
         return {"median": float(np.median(v)), "iqr": float(np.subtract(*np.percentile(v, [75, 25])))}
 
+    # Pulse waveform (no circle fit) and displacement (circle fit) of the max-SNR beam and of RX3.
     y_beam = np.conj(w) @ xb
     disp = {"beam": displacement(y_beam, fs, cap.lam, keep), "RX3": displacement(xb[2], fs, cap.lam, keep)}
     pulse = {"beam": pulse_axis(y_beam, fs, keep), "RX3": pulse_axis(xb[2], fs, keep)}
     if disp["beam"]["arc_deg_per_s"] < 3.0:
         notes.append("the I/Q arc is short (< 3 deg per second): the circle fit and the displacement size are rough")
     if disp["beam"]["centre_spread"] > 0.5:
-        notes.append(f"the 1-s circle fits disagree (centres spread {disp['beam']['centre_spread']:.1f} x the radius): "
-                     "the um size from the paper's circle fit is unreliable here; the SNR, the angles and the heart "
-                     "rate (taken from the waveform without a circle fit) do not depend on it")
+        notes.append(
+            f"the 1-s circle fits disagree (centres spread {disp['beam']['centre_spread']:.1f} x the radius): "
+            "the um size from the paper's circle fit is unreliable here; the SNR, the angles and the heart "
+            "rate (taken from the waveform without a circle fit) do not depend on it"
+        )
 
     paper_bin = 1 if 1 in col else an_bins[0]
     paper = next(d for d in scan if d["bin"] == paper_bin) if paper_bin in an_bins else None
 
     def verdict(a, c):
+        """Placement verdict for the pair A and B angles against +-ANGLE_OK_DEG ("n/a" without calibration)."""
         if not cal:
             return "n/a (no RX calibration)"
         bad = [nm for nm, v in (("A", a), ("B", c)) if abs(v) > ANGLE_OK_DEG]
-        return f"within +-{ANGLE_OK_DEG:g} deg" if not bad else f"outside +-{ANGLE_OK_DEG:g} deg on " + " and ".join(bad)
+        return (
+            f"within +-{ANGLE_OK_DEG:g} deg" if not bad else f"outside +-{ANGLE_OK_DEG:g} deg on " + " and ".join(bad)
+        )
 
     if not cal:
         notes.append("no RX calibration: the angles include the RX phase offsets (run the reflector test)")
+
+    # Result (JSON report) and chart data (HTML report).
     res = {
-        "capture": cap.label, "path": cap.path, "made": datetime.datetime.now().isoformat(timespec="seconds"),
-        "seconds": dur, "fps": fs, "chirps": cap.n_chirps, "gaps": n_gaps, "frames": [i0, i1],
-        "calibration": (f"{os.path.basename(cal['_path'])} (reflector capture {cal.get('capture', '?')})" if cal else "none"),
-        "pulse_band_hz": list(PULSE_BAND), "noise_band_hz": list(noise), "mean_removal": not opt.no_mean,
-        "range_bin_cm": 100.0 * cap.bin_m, "wavelength_mm": 1000.0 * cap.lam,
+        "capture": cap.label,
+        "path": cap.path,
+        "made": datetime.datetime.now().isoformat(timespec="seconds"),
+        "seconds": dur,
+        "fps": fs,
+        "chirps": cap.n_chirps,
+        "gaps": n_gaps,
+        "frames": [i0, i1],
+        "calibration": (
+            f"{os.path.basename(cal['_path'])} (reflector capture {cal.get('capture', '?')})" if cal else "none"
+        ),
+        "pulse_band_hz": list(PULSE_BAND),
+        "noise_band_hz": list(noise),
+        "mean_removal": not opt.no_mean,
+        "range_bin_cm": 100.0 * cap.bin_m,
+        "wavelength_mm": 1000.0 * cap.lam,
         "scan": [{k: v for k, v in d.items() if not k.startswith("_")} for d in scan],
-        "best_bin": b, "best_range_cm": best["range_cm"], "best_rx": RX_NAMES[best_rx],
+        "best_bin": b,
+        "best_range_cm": best["range_cm"],
+        "best_rx": RX_NAMES[best_rx],
         "best_single": {"rx": RX_NAMES[single[2]], "bin": single[1], "snr_db": single[0]},
-        "beam_cv_db": best["beam_cv_db"], "beam_gain_db": best["beam_cv_db"] - best["snr_rx_db"][best_rx],
-        "steered_db": best["steered_db"], "steered_u": best["steered_u"],
+        "beam_cv_db": best["beam_cv_db"],
+        "beam_gain_db": best["beam_cv_db"] - best["snr_rx_db"][best_rx],
+        "steered_db": best["steered_db"],
+        "steered_u": best["steered_u"],
         "steered_deg": [u_to_deg(v) for v in best["steered_u"]],
         "steered_visible": bool(best["steered_u"][0] ** 2 + best["steered_u"][1] ** 2 <= 1.0),
         "joint": {"bins": an_bins, "beam_db": joint_db, "beam_cv_db": joint_cv},
-        "noise_coherence_max": float(max(abs(best["_Sn"][i, j]) / np.sqrt(best["_Sn"][i, i].real * best["_Sn"][j, j].real)
-                                         for i, j in ((0, 1), (0, 2), (1, 2)))),
+        "noise_coherence_max": float(
+            max(
+                abs(best["_Sn"][i, j]) / np.sqrt(best["_Sn"][i, i].real * best["_Sn"][j, j].real)
+                for i, j in ((0, 1), (0, 2), (1, 2))
+            )
+        ),
         "chirps_test": chirps,
         "angles": {
             "paper_bin": paper_bin,
@@ -717,129 +948,209 @@ def analyze_wrist(cap, opt, cal):
             "windows_used": "still windows" if (still and mot is not None) else "all windows",
         },
         "pulse": {k: {kk: v[kk] for kk in ("hr_bpm", "hr_peak_db", "p2p_lsb", "axis_frac")} for k, v in pulse.items()},
-        "displacement": {k: {kk: v[kk] for kk in ("p2p_um", "arc_deg_per_s", "radius", "centre_spread")}
-                         for k, v in disp.items()},
-        "motion": motion_text, "spectra_from": analysed, "timeline": timeline, "notes": notes,
+        "displacement": {
+            k: {kk: v[kk] for kk in ("p2p_um", "arc_deg_per_s", "radius", "centre_spread")} for k, v in disp.items()
+        },
+        "motion": motion_text,
+        "spectra_from": analysed,
+        "timeline": timeline,
+        "notes": notes,
     }
     g, das = best["_das"]
     dec = max(1, int(round(fs / 100.0)))
     m10 = min(n, int(10 * fs))
-    s0 = 0                                   # excerpt: the still 10 s with the strongest beam pulse
+    s0 = 0  # excerpt: 10 s, still if possible, with a typical (median) beam pulse level
     if nwin >= 2:
         med_snr = float(np.median([t["snr_beam_db"] for t in timeline]))
 
-        def excerpt_score(k):                # still first, then a typical (median) pulse level
+        def excerpt_score(k):  # still first, then a typical (median) pulse level
             mm = max((v or 0.0) for v in (mot[k], mot[k + 1])) if mot else 0.0
             return (mm > MOTION_DPS, abs(0.5 * (timeline[k]["snr_beam_db"] + timeline[k + 1]["snr_beam_db"]) - med_snr))
+
         s0 = min(range(nwin - 1), key=excerpt_score) * win
     s1 = min(len(pulse["beam"]["wave"]), s0 + m10)
     fsel = (pulse["beam"]["f"] >= 0.5) & (pulse["beam"]["f"] <= 4.0)
     charts = {
-        "scan": {"bins": an_bins, "range_cm": [d["range_cm"] for d in scan],
-                 "rx": [[d["snr_rx_db"][r] for d in scan] for r in range(3)],
-                 "beam_cv": [d["beam_cv_db"] for d in scan], "steered": [d["steered_db"] for d in scan]},
-        "profile": {"bins": prof_bins, "range_cm": [100.0 * k * cap.bin_m for k in prof_bins],
-                    "static_db": [float(static_db[col[k]]) for k in prof_bins]},
-        "doa": doa_plot, "best_bin": b,
+        "scan": {
+            "bins": an_bins,
+            "range_cm": [d["range_cm"] for d in scan],
+            "rx": [[d["snr_rx_db"][r] for d in scan] for r in range(3)],
+            "beam_cv": [d["beam_cv_db"] for d in scan],
+            "steered": [d["steered_db"] for d in scan],
+        },
+        "profile": {
+            "bins": prof_bins,
+            "range_cm": [100.0 * k * cap.bin_m for k in prof_bins],
+            "static_db": [float(static_db[col[k]]) for k in prof_bins],
+        },
+        "doa": doa_plot,
+        "best_bin": b,
         "das": {"u": g.tolist(), "z": das.tolist(), "best": best["steered_u"]},
-        "timeline": {"t": [t["t_s"] for t in timeline],
-                     "pulse_A": [t["pulse_A"] for t in timeline], "pulse_B": [t["pulse_B"] for t in timeline],
-                     "static_A": [t["static_A"] for t in timeline], "static_B": [t["static_B"] for t in timeline],
-                     "snr_rx": [t["snr_rx_db"][best_rx] for t in timeline],
-                     "snr_beam": [t["snr_beam_db"] for t in timeline],
-                     "motion": [t["motion_dps"] for t in timeline], "best_rx": RX_NAMES[best_rx],
-                     "best_rx_idx": best_rx, "motion_threshold": MOTION_DPS},
-        "disp": {"t": (np.arange(s0, s1, dec) / fs).tolist(),
-                 "beam": pulse["beam"]["wave"][s0:s1:dec].tolist(), "RX3": pulse["RX3"]["wave"][s0:s1:dec].tolist()},
-        "dpsd": {"bpm": (60.0 * pulse["beam"]["f"][fsel]).tolist(),
-                 "beam": db(pulse["beam"]["psd"][fsel]).tolist(), "RX3": db(pulse["RX3"]["psd"][fsel]).tolist(),
-                 "hr": pulse["beam"]["hr_bpm"]},
+        "timeline": {
+            "t": [t["t_s"] for t in timeline],
+            "pulse_A": [t["pulse_A"] for t in timeline],
+            "pulse_B": [t["pulse_B"] for t in timeline],
+            "static_A": [t["static_A"] for t in timeline],
+            "static_B": [t["static_B"] for t in timeline],
+            "snr_rx": [t["snr_rx_db"][best_rx] for t in timeline],
+            "snr_beam": [t["snr_beam_db"] for t in timeline],
+            "motion": [t["motion_dps"] for t in timeline],
+            "best_rx": RX_NAMES[best_rx],
+            "best_rx_idx": best_rx,
+            "motion_threshold": MOTION_DPS,
+        },
+        "disp": {
+            "t": (np.arange(s0, s1, dec) / fs).tolist(),
+            "beam": pulse["beam"]["wave"][s0:s1:dec].tolist(),
+            "RX3": pulse["RX3"]["wave"][s0:s1:dec].tolist(),
+        },
+        "dpsd": {
+            "bpm": (60.0 * pulse["beam"]["f"][fsel]).tolist(),
+            "beam": db(pulse["beam"]["psd"][fsel]).tolist(),
+            "RX3": db(pulse["RX3"]["psd"][fsel]).tolist(),
+            "hr": pulse["beam"]["hr_bpm"],
+        },
     }
     return res, charts
 
 
 def print_wrist(r):
+    """Print the result of analyze_wrist as a console report."""
     a = r["angles"]
     print(f"\n== {r['capture']}")
-    print(f"   {r['seconds']:.1f} s at {r['fps']:.1f} frames/s, {r['chirps']} chirp(s)/frame, gaps {r['gaps']}, "
-          f"calibration: {r['calibration']}, motion: {r['motion']}; spectra from {r['spectra_from']}")
-    print(f"   pulse-band SNR = mean PSD {PULSE_BAND[0]:g}-{PULSE_BAND[1]:g} Hz / mean PSD "
-          f"{r['noise_band_hz'][0]:g}-{r['noise_band_hz'][1]:g} Hz, dB; angles in deg (placement indicator)")
+    print(
+        f"   {r['seconds']:.1f} s at {r['fps']:.1f} frames/s, {r['chirps']} chirp(s)/frame, gaps {r['gaps']}, "
+        f"calibration: {r['calibration']}, motion: {r['motion']}; spectra from {r['spectra_from']}"
+    )
+    print(
+        f"   pulse-band SNR = mean PSD {PULSE_BAND[0]:g}-{PULSE_BAND[1]:g} Hz / mean PSD "
+        f"{r['noise_band_hz'][0]:g}-{r['noise_band_hz'][1]:g} Hz, dB; angles in deg (placement indicator)"
+    )
     print("   bin  range |  RX1   RX2   RX3 | steer  beam  b(cv) | pulseA pulseB cohA cohB | statA statB")
     for d in r["scan"]:
         s = d["snr_rx_db"]
-        print(f"   {d['bin']:3d} {d['range_cm']:5.1f}cm|{s[0]:5.1f} {s[1]:5.1f} {s[2]:5.1f} |{d['steered_db']:6.1f}"
-              f"{d['beam_db']:6.1f}{d['beam_cv_db']:6.1f} |{d['pulse_A']:+6.1f} {d['pulse_B']:+6.1f} "
-              f"{d['coh_A']:4.2f} {d['coh_B']:4.2f} |{d['static_A']:+5.1f} {d['static_B']:+5.1f}")
+        print(
+            f"   {d['bin']:3d} {d['range_cm']:5.1f}cm|{s[0]:5.1f} {s[1]:5.1f} {s[2]:5.1f} |{d['steered_db']:6.1f}"
+            f"{d['beam_db']:6.1f}{d['beam_cv_db']:6.1f} |{d['pulse_A']:+6.1f} {d['pulse_B']:+6.1f} "
+            f"{d['coh_A']:4.2f} {d['coh_B']:4.2f} |{d['static_A']:+5.1f} {d['static_B']:+5.1f}"
+        )
     bs = r["best_single"]
-    print(f"   best bin {r['best_bin']} ({r['best_range_cm']:.1f} cm): best antenna {r['best_rx']}, max-SNR beam "
-          f"{r['beam_cv_db']:.1f} dB cross-validated = {r['beam_gain_db']:+.1f} dB over {r['best_rx']}; "
-          f"best single antenna anywhere: {bs['rx']} bin {bs['bin']} {bs['snr_db']:.1f} dB")
-    print(f"   steered beam {r['steered_db']:.1f} dB at uA {r['steered_u'][0]:+.2f} uB {r['steered_u'][1]:+.2f}"
-          + ("" if r["steered_visible"] else "  (outside the visible region: offsets or near field)"))
+    print(
+        f"   best bin {r['best_bin']} ({r['best_range_cm']:.1f} cm): best antenna {r['best_rx']}, max-SNR beam "
+        f"{r['beam_cv_db']:.1f} dB cross-validated = {r['beam_gain_db']:+.1f} dB over {r['best_rx']}; "
+        f"best single antenna anywhere: {bs['rx']} bin {bs['bin']} {bs['snr_db']:.1f} dB"
+    )
+    print(
+        f"   steered beam {r['steered_db']:.1f} dB at uA {r['steered_u'][0]:+.2f} uB {r['steered_u'][1]:+.2f}"
+        + ("" if r["steered_visible"] else "  (outside the visible region: offsets or near field)")
+    )
     j = r["joint"]
     print(f"   joint beam over RX1-3 x bins {j['bins'][0]}-{j['bins'][-1]}: {j['beam_cv_db']:.1f} dB cross-validated")
-    print(f"   noise-band coherence between antennas (bin {r['best_bin']}): at most {r['noise_coherence_max']:.2f}"
-          " (near 0 = independent per antenna, so combining antennas averages it down)")
+    print(
+        f"   noise-band coherence between antennas (bin {r['best_bin']}): at most {r['noise_coherence_max']:.2f}"
+        " (near 0 = independent per antenna, so combining antennas averages it down)"
+    )
     c = r["chirps_test"]
     if c:
-        print(f"   chirp averaging ({c['rx']}, bin {r['best_bin']}): {r['chirps']} chirps {c['avg_db']:.1f} dB vs chirp 0 "
-              f"{c['per_chirp_db'][0]:.1f} dB -> {c['gain_db']:+.1f} dB (white noise: {c['expected_db']:+.1f}); "
-              f"per chirp " + " ".join(f"{v:.1f}" for v in c["per_chirp_db"]))
-        print(f"   noise in bin {r['best_bin']} (dB re 1 LSB^2/Hz, RX1/RX2/RX3): receiver (chirp-to-chirp) "
-              + "/".join(f"{v:.1f}" for v in c["receiver_noise_db"]) + ", one chirp "
-              + "/".join(f"{v:.1f}" for v in c["noise_one_chirp_db"]) + ", averaged "
-              + "/".join(f"{v:.1f}" for v in c["noise_avg_db"])
-              + f" -> frame-level part {c['frame_noise_excess_db']:+.1f} dB over the receiver noise"
-              + (f"; empty bin {c['far_bin']}: averaging lowers the noise by {c['far_avg_gain_db']:.1f} dB"
-                 if "far_bin" in c else ""))
+        print(
+            f"   chirp averaging ({c['rx']}, bin {r['best_bin']}): {r['chirps']} chirps {c['avg_db']:.1f} dB vs chirp 0 "
+            f"{c['per_chirp_db'][0]:.1f} dB -> {c['gain_db']:+.1f} dB (white noise: {c['expected_db']:+.1f}); "
+            f"per chirp " + " ".join(f"{v:.1f}" for v in c["per_chirp_db"])
+        )
+        print(
+            f"   noise in bin {r['best_bin']} (dB re 1 LSB^2/Hz, RX1/RX2/RX3): receiver (chirp-to-chirp) "
+            + "/".join(f"{v:.1f}" for v in c["receiver_noise_db"])
+            + ", one chirp "
+            + "/".join(f"{v:.1f}" for v in c["noise_one_chirp_db"])
+            + ", averaged "
+            + "/".join(f"{v:.1f}" for v in c["noise_avg_db"])
+            + f" -> frame-level part {c['frame_noise_excess_db']:+.1f} dB over the receiver noise"
+            + (
+                f"; empty bin {c['far_bin']}: averaging lowers the noise by {c['far_avg_gain_db']:.1f} dB"
+                if "far_bin" in c
+                else ""
+            )
+        )
     if a["paper_static"]:
-        print(f"   paper's method (raw snapshots, bin {a['paper_bin']}): A {a['paper_static']['A']:+.1f}  "
-              f"B {a['paper_static']['B']:+.1f}  -> {a['paper_verdict']}")
-    print(f"   pulse-band angle (bin {r['best_bin']}): A {a['pulse']['A']:+.1f}  B {a['pulse']['B']:+.1f}  "
-          f"(coherence {a['pulse_coherence']['A']:.2f}/{a['pulse_coherence']['B']:.2f}) -> {a['pulse_verdict']}")
+        print(
+            f"   paper's method (raw snapshots, bin {a['paper_bin']}): A {a['paper_static']['A']:+.1f}  "
+            f"B {a['paper_static']['B']:+.1f}  -> {a['paper_verdict']}"
+        )
+    print(
+        f"   pulse-band angle (bin {r['best_bin']}): A {a['pulse']['A']:+.1f}  B {a['pulse']['B']:+.1f}  "
+        f"(coherence {a['pulse_coherence']['A']:.2f}/{a['pulse_coherence']['B']:.2f}) -> {a['pulse_verdict']}"
+    )
     wp = a["windows_pulse"]
-    print(f"   per {a['windows_used']}: pulse A median {wp['A']['median']:+.1f} (IQR {wp['A']['iqr']:.1f}), "
-          f"B median {wp['B']['median']:+.1f} (IQR {wp['B']['iqr']:.1f})")
+    print(
+        f"   per {a['windows_used']}: pulse A median {wp['A']['median']:+.1f} (IQR {wp['A']['iqr']:.1f}), "
+        f"B median {wp['B']['median']:+.1f} (IQR {wp['B']['iqr']:.1f})"
+    )
     for k, d in r["pulse"].items():
-        print(f"   {k:4s} pulse (no circle fit): HR {d['hr_bpm']:5.1f} bpm (peak {d['hr_peak_db']:+.1f} dB over the band "
-              f"median), p2p {d['p2p_lsb']:.2f} LSB, {100 * d['axis_frac']:.0f} % of the band power on one I/Q axis")
+        print(
+            f"   {k:4s} pulse (no circle fit): HR {d['hr_bpm']:5.1f} bpm (peak {d['hr_peak_db']:+.1f} dB over the band "
+            f"median), p2p {d['p2p_lsb']:.2f} LSB, {100 * d['axis_frac']:.0f} % of the band power on one I/Q axis"
+        )
     for k, d in r["displacement"].items():
-        print(f"   {k:4s} displacement (paper's circle fit): p2p {d['p2p_um']:6.1f} um, I/Q arc {d['arc_deg_per_s']:.1f} "
-              f"deg/s, fit centres spread {d['centre_spread']:.2f} x the radius (over 0.5: the um size is unreliable)")
+        print(
+            f"   {k:4s} displacement (paper's circle fit): p2p {d['p2p_um']:6.1f} um, I/Q arc {d['arc_deg_per_s']:.1f} "
+            f"deg/s, fit centres spread {d['centre_spread']:.2f} x the radius (over 0.5: the um size is unreliable)"
+        )
     for nt in r["notes"]:
         print("   note: " + nt)
 
 
 # ----------------------------------------------------------------------------------------------- reflector
 
+
 def analyze_reflector(cap, opt, cal):
-    """Strongest static return in the search bins; RX phase differences there (raw, no calibration)."""
+    """Strongest static return in the search bins; RX phase differences there (raw, no calibration).
+
+    The bin is chosen from the coherent (time-averaged) level of the first 2 s; the phases come from the whole
+    gap-free segment.
+
+    Args:
+        cap: Capture of the reflector.
+        opt: Parsed command-line options (t0, t1, refl_bins are used).
+        cal: RX calibration from load_cal, or None; with one, the angles after calibration are added.
+
+    Returns:
+        Result dict (printed by print_reflector, saved as JSON, and the input of save_cal).
+    """
     i0, i1, n_gaps, fs = pick_segment(cap, opt.t0, opt.t1)
     n = i1 - i0
     lo, hi = int(opt.refl_bins[0]), min(int(opt.refl_bins[1]), cap.n_samples // 2 - 2)
     bins = np.arange(0, hi + 2)
     m = min(n, int(round(2 * fs)))
-    coh = np.abs(range_bins(cap.radar, i0, i0 + m, bins).mean(axis=(0, 2)))       # (rx, bins)
-    prof = db(np.mean(coh ** 2, axis=0))
-    k = lo + int(np.argmax(prof[lo:hi + 1]))
-    xk = range_bins(cap.radar, i0, i1, [k])[..., 0].mean(axis=2)                  # (n, rx)
+    coh = np.abs(range_bins(cap.radar, i0, i0 + m, bins).mean(axis=(0, 2)))  # (rx, bins)
+    prof = db(np.mean(coh**2, axis=0))
+    k = lo + int(np.argmax(prof[lo : hi + 1]))
+    xk = range_bins(cap.radar, i0, i1, [k])[..., 0].mean(axis=2)  # (n, rx)
     c = xk.mean(axis=0)
     ph = {"A": float(np.angle(c[0] * np.conj(c[2]))), "B": float(np.angle(c[1] * np.conj(c[2])))}
     L = max(1, int(round(fs)))
-    blk = xk[:(n // L) * L].reshape(n // L, L, 3).mean(axis=1)
-    sd = {nm: float(np.degrees(np.std(wrap(np.angle(blk[:, o] * np.conj(blk[:, r])) - ph[nm]))))
-          for nm, o, r in PAIRS}
-    others = [int(v) for v in np.argsort(prof[lo:hi + 1])[::-1][:4] + lo if v != k][:3]
-    res = {"capture": cap.label, "path": cap.path, "made": datetime.datetime.now().isoformat(timespec="seconds"),
-           "seconds": n / fs, "gaps": n_gaps, "bin": k, "range_m": k * cap.bin_m,
-           "peak_over_median_db": float(prof[k] - np.median(prof[lo:hi + 1])),
-           "next_bins": [[v, round(v * cap.bin_m, 3), float(prof[v] - prof[k])] for v in others],
-           "phase_A_rad": ph["A"], "phase_B_rad": ph["B"],
-           "phase_A_deg": math.degrees(ph["A"]), "phase_B_deg": math.degrees(ph["B"]),
-           "phase_spread_deg": sd, "gain_vs_rx3": [float(abs(v) / abs(c[2])) for v in c],
-           "static_fraction": [float(abs(c[r]) ** 2 / np.mean(np.abs(xk[:, r]) ** 2)) for r in range(3)],
-           "search_bins": [lo, hi], "notes": []}
+    blk = xk[: (n // L) * L].reshape(n // L, L, 3).mean(axis=1)
+    sd = {nm: float(np.degrees(np.std(wrap(np.angle(blk[:, o] * np.conj(blk[:, r])) - ph[nm])))) for nm, o, r in PAIRS}
+    others = [int(v) for v in np.argsort(prof[lo : hi + 1])[::-1][:4] + lo if v != k][:3]
+    res = {
+        "capture": cap.label,
+        "path": cap.path,
+        "made": datetime.datetime.now().isoformat(timespec="seconds"),
+        "seconds": n / fs,
+        "gaps": n_gaps,
+        "bin": k,
+        "range_m": k * cap.bin_m,
+        "peak_over_median_db": float(prof[k] - np.median(prof[lo : hi + 1])),
+        "next_bins": [[v, round(v * cap.bin_m, 3), float(prof[v] - prof[k])] for v in others],
+        "phase_A_rad": ph["A"],
+        "phase_B_rad": ph["B"],
+        "phase_A_deg": math.degrees(ph["A"]),
+        "phase_B_deg": math.degrees(ph["B"]),
+        "phase_spread_deg": sd,
+        "gain_vs_rx3": [float(abs(v) / abs(c[2])) for v in c],
+        "static_fraction": [float(abs(c[r]) ** 2 / np.mean(np.abs(xk[:, r]) ** 2)) for r in range(3)],
+        "search_bins": [lo, hi],
+        "notes": [],
+    }
     if k in (lo, hi):
         res["notes"].append("the strongest return is at the edge of the search range: check --refl-bins")
     if res["peak_over_median_db"] < 15:
@@ -847,22 +1158,30 @@ def analyze_reflector(cap, opt, cal):
     if min(res["static_fraction"]) < 0.9:
         res["notes"].append("the reflector return is not steady (static fraction < 0.9): keep board and plate still")
     if cal:
-        res["angle_after_cal_deg"] = {nm: u_to_deg(wrap(ph[nm] - cal[f"phase_{nm}_rad"]) / (2 * np.pi * D_LAMBDA))
-                                      for nm in ("A", "B")}
+        res["angle_after_cal_deg"] = {
+            nm: u_to_deg(wrap(ph[nm] - cal[f"phase_{nm}_rad"]) / (2 * np.pi * D_LAMBDA)) for nm in ("A", "B")
+        }
         res["calibration"] = os.path.basename(cal["_path"])
     return res
 
 
 def print_reflector(r):
+    """Print the result of analyze_reflector as a console report."""
     print(f"\n== reflector {r['capture']}  ({r['seconds']:.1f} s, gaps {r['gaps']})")
-    print(f"   strongest bin {r['bin']} = {100 * r['range_m']:.1f} cm, {r['peak_over_median_db']:.1f} dB over the median of "
-          f"bins {r['search_bins'][0]}-{r['search_bins'][1]}; next: "
-          + ", ".join(f"bin {b} ({100 * m:.0f} cm) {d:+.1f} dB" for b, m, d in r["next_bins"]))
-    print(f"   RX phase  A (RX1-RX3) {r['phase_A_deg']:+7.1f} deg (1-s spread {r['phase_spread_deg']['A']:.1f})   "
-          f"B (RX2-RX3) {r['phase_B_deg']:+7.1f} deg (1-s spread {r['phase_spread_deg']['B']:.1f})")
+    print(
+        f"   strongest bin {r['bin']} = {100 * r['range_m']:.1f} cm, {r['peak_over_median_db']:.1f} dB over the median of "
+        f"bins {r['search_bins'][0]}-{r['search_bins'][1]}; next: "
+        + ", ".join(f"bin {b} ({100 * m:.0f} cm) {d:+.1f} dB" for b, m, d in r["next_bins"])
+    )
+    print(
+        f"   RX phase  A (RX1-RX3) {r['phase_A_deg']:+7.1f} deg (1-s spread {r['phase_spread_deg']['A']:.1f})   "
+        f"B (RX2-RX3) {r['phase_B_deg']:+7.1f} deg (1-s spread {r['phase_spread_deg']['B']:.1f})"
+    )
     g = r["gain_vs_rx3"]
-    print(f"   RX gain   RX1/RX3 {g[0]:.2f}  RX2/RX3 {g[1]:.2f};  static fraction "
-          + " ".join(f"{v:.3f}" for v in r["static_fraction"]))
+    print(
+        f"   RX gain   RX1/RX3 {g[0]:.2f}  RX2/RX3 {g[1]:.2f};  static fraction "
+        + " ".join(f"{v:.3f}" for v in r["static_fraction"])
+    )
     if "angle_after_cal_deg" in r:
         aa = r["angle_after_cal_deg"]
         print(f"   with calibration {r['calibration']}: angle A {aa['A']:+.1f} deg, angle B {aa['B']:+.1f} deg")
@@ -871,6 +1190,7 @@ def print_reflector(r):
 
 
 def load_cal(path):
+    """Load the RX calibration JSON, with its path added as "_path"; None if the file does not exist."""
     if not os.path.exists(path):
         return None
     with open(path) as fh:
@@ -880,12 +1200,20 @@ def load_cal(path):
 
 
 def save_cal(r, path):
-    cal = {"phase_A_rad": r["phase_A_rad"], "phase_B_rad": r["phase_B_rad"],
-           "phase_A_deg": r["phase_A_deg"], "phase_B_deg": r["phase_B_deg"],
-           "gain_vs_rx3": r["gain_vs_rx3"], "bin": r["bin"], "range_m": r["range_m"],
-           "capture": r["capture"], "made": r["made"],
-           "note": "RX phase offsets from a reflector at 0 deg (boresight). A = RX1 vs RX3, B = RX2 vs RX3; "
-                   "the analysis multiplies RX1 by exp(-j phase_A) and RX2 by exp(-j phase_B)."}
+    """Save the RX phase offsets (and gains, bin, source) of a reflector result as the calibration file."""
+    cal = {
+        "phase_A_rad": r["phase_A_rad"],
+        "phase_B_rad": r["phase_B_rad"],
+        "phase_A_deg": r["phase_A_deg"],
+        "phase_B_deg": r["phase_B_deg"],
+        "gain_vs_rx3": r["gain_vs_rx3"],
+        "bin": r["bin"],
+        "range_m": r["range_m"],
+        "capture": r["capture"],
+        "made": r["made"],
+        "note": "RX phase offsets from a reflector at 0 deg (boresight). A = RX1 vs RX3, B = RX2 vs RX3; "
+        "the analysis multiplies RX1 by exp(-j phase_A) and RX2 by exp(-j phase_B).",
+    }
     with open(path, "w", newline="\n") as fh:
         json.dump(cal, fh, indent=2)
         fh.write("\n")
@@ -893,7 +1221,9 @@ def save_cal(r, path):
 
 # ----------------------------------------------------------------------------------------------- reports
 
+
 def jsonable(v):
+    """Convert numpy values in nested dicts/lists/tuples to plain JSON types; non-finite floats become None."""
     if isinstance(v, dict):
         return {str(k): jsonable(x) for k, x in v.items()}
     if isinstance(v, (list, tuple)):
@@ -910,20 +1240,33 @@ def jsonable(v):
 
 
 def write_json(path, obj):
+    """Write obj (through jsonable) as indented JSON with a trailing newline."""
     with open(path, "w", newline="\n") as fh:
         json.dump(jsonable(obj), fh, indent=1)
         fh.write("\n")
 
 
 def f1(v, d=1, signed=False, unit=""):
+    """Format a number for the HTML report: d decimals, optional sign, Unicode minus, unit; "–" if missing."""
     if v is None or (isinstance(v, float) and not math.isfinite(v)):
         return "–"
-    v = round(float(v), d) + 0.0                     # no "-0.0"
+    v = round(float(v), d) + 0.0  # no "-0.0"
     s = f"{v:+.{d}f}" if signed and v != 0 else f"{v:.{d}f}"
     return s.replace("-", "−") + unit
 
 
 def write_reports(res, charts, out, html_report=True, title_prefix=""):
+    """Write the JSON report and (unless html_report is False) the HTML report of a wrist analysis.
+
+    Args:
+        res, charts: Output of analyze_wrist.
+        out: Report folder (created if needed); files are named <capture label>_beamform.json/.html.
+        html_report: Also write the HTML report.
+        title_prefix: Text put in front of the HTML title.
+
+    Returns:
+        List of the written file paths.
+    """
     os.makedirs(out, exist_ok=True)
     base = os.path.join(out, res["capture"] + "_beamform")
     write_json(base + ".json", res)
@@ -931,76 +1274,165 @@ def write_reports(res, charts, out, html_report=True, title_prefix=""):
         return [base + ".json"]
     e = html.escape
     a, dsp, c = res["angles"], res["displacement"], res["chirps_test"]
+    # Summary table: (label, text) rows.
     rows = [
-        ("Recording", f"{res['seconds']:.1f} s, {res['fps']:.1f} frames/s, {res['chirps']} chirp(s) per frame, "
-                      f"{res['gaps']} gap(s)"),
-        ("RX calibration", res["calibration"]), ("Motion (gyro)", res["motion"]),
+        (
+            "Recording",
+            f"{res['seconds']:.1f} s, {res['fps']:.1f} frames/s, {res['chirps']} chirp(s) per frame, "
+            f"{res['gaps']} gap(s)",
+        ),
+        ("RX calibration", res["calibration"]),
+        ("Motion (gyro)", res["motion"]),
         ("Spectra from", res["spectra_from"]),
         ("Best range bin", f"bin {res['best_bin']} ({res['best_range_cm']:.1f} cm), best antenna {res['best_rx']}"),
-        ("Max-SNR beam (cross-validated)", f"{f1(res['beam_cv_db'])} dB, {f1(res['beam_gain_db'], signed=True)} dB "
-                                           f"over {res['best_rx']}"),
-        ("Steered beam (best of the grid)", f"{f1(res['steered_db'])} dB at uA {f1(res['steered_u'][0], 2, True)}, "
-                                            f"uB {f1(res['steered_u'][1], 2, True)}"
-                                            + ("" if res["steered_visible"] else " (outside the visible region)")),
-        ("Joint beam, RX × bins", f"{f1(res['joint']['beam_cv_db'])} dB cross-validated "
-                                  f"(bins {res['joint']['bins'][0]}–{res['joint']['bins'][-1]})"),
+        (
+            "Max-SNR beam (cross-validated)",
+            f"{f1(res['beam_cv_db'])} dB, {f1(res['beam_gain_db'], signed=True)} dB over {res['best_rx']}",
+        ),
+        (
+            "Steered beam (best of the grid)",
+            f"{f1(res['steered_db'])} dB at uA {f1(res['steered_u'][0], 2, True)}, "
+            f"uB {f1(res['steered_u'][1], 2, True)}"
+            + ("" if res["steered_visible"] else " (outside the visible region)"),
+        ),
+        (
+            "Joint beam, RX × bins",
+            f"{f1(res['joint']['beam_cv_db'])} dB cross-validated "
+            f"(bins {res['joint']['bins'][0]}–{res['joint']['bins'][-1]})",
+        ),
     ]
-    rows.append(("Noise between antennas", f"coherence ≤ {f1(res['noise_coherence_max'], 2)} in the noise band "
-                                           "(near 0 = independent, so combining antennas averages it down)"))
+    rows.append(
+        (
+            "Noise between antennas",
+            f"coherence ≤ {f1(res['noise_coherence_max'], 2)} in the noise band "
+            "(near 0 = independent, so combining antennas averages it down)",
+        )
+    )
     if c:
-        rows.append(("Chirp averaging", f"{f1(c['gain_db'], signed=True)} dB on {c['rx']} "
-                                        f"({f1(c['expected_db'], signed=True)} dB expected for white noise)"))
-        rows.append((f"Noise in bin {res['best_bin']}",
-                     f"{f1(c['frame_noise_excess_db'], signed=True)} dB over the receiver (chirp-to-chirp) noise, shared by "
-                     f"the chirps of a frame" + (f"; in empty bin {c['far_bin']} averaging lowers the noise by "
-                                                 f"{f1(c['far_avg_gain_db'])} dB" if "far_bin" in c else "")))
+        rows.append(
+            (
+                "Chirp averaging",
+                f"{f1(c['gain_db'], signed=True)} dB on {c['rx']} "
+                f"({f1(c['expected_db'], signed=True)} dB expected for white noise)",
+            )
+        )
+        rows.append(
+            (
+                f"Noise in bin {res['best_bin']}",
+                f"{f1(c['frame_noise_excess_db'], signed=True)} dB over the receiver (chirp-to-chirp) noise, shared by "
+                f"the chirps of a frame"
+                + (
+                    f"; in empty bin {c['far_bin']} averaging lowers the noise by {f1(c['far_avg_gain_db'])} dB"
+                    if "far_bin" in c
+                    else ""
+                ),
+            )
+        )
     if a["paper_static"]:
-        rows.append((f"Angle, paper's method (bin {a['paper_bin']})",
-                     f"A {f1(a['paper_static']['A'], 1, True, '°')}, B {f1(a['paper_static']['B'], 1, True, '°')}: "
-                     f"{a['paper_verdict']}"))
-    rows.append((f"Angle, pulse band (bin {res['best_bin']})",
-                 f"A {f1(a['pulse']['A'], 1, True, '°')}, B {f1(a['pulse']['B'], 1, True, '°')}: {a['pulse_verdict']}"))
+        rows.append(
+            (
+                f"Angle, paper's method (bin {a['paper_bin']})",
+                f"A {f1(a['paper_static']['A'], 1, True, '°')}, B {f1(a['paper_static']['B'], 1, True, '°')}: "
+                f"{a['paper_verdict']}",
+            )
+        )
+    rows.append(
+        (
+            f"Angle, pulse band (bin {res['best_bin']})",
+            f"A {f1(a['pulse']['A'], 1, True, '°')}, B {f1(a['pulse']['B'], 1, True, '°')}: {a['pulse_verdict']}",
+        )
+    )
     for k, d in res["pulse"].items():
-        rows.append((f"Pulse, {k} (no circle fit)", f"HR {f1(d['hr_bpm'])} bpm (peak {f1(d['hr_peak_db'], 1, True)} dB), "
-                                                    f"{f1(d['p2p_lsb'], 2)} LSB p2p, {f1(100 * d['axis_frac'], 0)} % on one I/Q axis"))
+        rows.append(
+            (
+                f"Pulse, {k} (no circle fit)",
+                f"HR {f1(d['hr_bpm'])} bpm (peak {f1(d['hr_peak_db'], 1, True)} dB), "
+                f"{f1(d['p2p_lsb'], 2)} LSB p2p, {f1(100 * d['axis_frac'], 0)} % on one I/Q axis",
+            )
+        )
     for k, d in dsp.items():
-        rows.append((f"Displacement, {k} (paper's circle fit)",
-                     f"{f1(d['p2p_um'])} µm p2p, I/Q arc {f1(d['arc_deg_per_s'])}°/s, fit centres spread "
-                     f"{f1(d['centre_spread'], 2)} × the radius" + (" — unreliable" if not d["centre_spread"] or
-                                                                   d["centre_spread"] > 0.5 else "")))
-    summary = "\n".join(f"<tr><th>{e(k)}</th><td>{e(v.replace('+-', '±').replace(' deg', '°'))}</td></tr>"
-                        for k, v in rows)
+        rows.append(
+            (
+                f"Displacement, {k} (paper's circle fit)",
+                f"{f1(d['p2p_um'])} µm p2p, I/Q arc {f1(d['arc_deg_per_s'])}°/s, fit centres spread "
+                f"{f1(d['centre_spread'], 2)} × the radius"
+                + (" — unreliable" if not d["centre_spread"] or d["centre_spread"] > 0.5 else ""),
+            )
+        )
+    summary = "\n".join(
+        f"<tr><th>{e(k)}</th><td>{e(v.replace('+-', '±').replace(' deg', '°'))}</td></tr>" for k, v in rows
+    )
     scan_rows = "\n".join(
-        "<tr>" + "".join(f"<td>{e(x)}</td>" for x in (
-            str(d["bin"]), f1(d["range_cm"]), *[f1(v) for v in d["snr_rx_db"]], f1(d["steered_db"]),
-            f1(d["beam_db"]), f1(d["beam_cv_db"]), f1(d["pulse_A"], 1, True), f1(d["pulse_B"], 1, True),
-            f1(d["coh_A"], 2), f1(d["coh_B"], 2), f1(d["static_A"], 1, True), f1(d["static_B"], 1, True))) + "</tr>"
-        for d in res["scan"])
+        "<tr>"
+        + "".join(
+            f"<td>{e(x)}</td>"
+            for x in (
+                str(d["bin"]),
+                f1(d["range_cm"]),
+                *[f1(v) for v in d["snr_rx_db"]],
+                f1(d["steered_db"]),
+                f1(d["beam_db"]),
+                f1(d["beam_cv_db"]),
+                f1(d["pulse_A"], 1, True),
+                f1(d["pulse_B"], 1, True),
+                f1(d["coh_A"], 2),
+                f1(d["coh_B"], 2),
+                f1(d["static_A"], 1, True),
+                f1(d["static_B"], 1, True),
+            )
+        )
+        + "</tr>"
+        for d in res["scan"]
+    )
     tl_rows = "\n".join(
-        "<tr>" + "".join(f"<td>{e(x)}</td>" for x in (
-            f1(t["t_s"]), f1(t["pulse_A"], 1, True), f1(t["pulse_B"], 1, True), f1(t["static_A"], 1, True),
-            f1(t["static_B"], 1, True), *[f1(v) for v in t["snr_rx_db"]], f1(t["snr_beam_db"]),
-            f1(t["motion_dps"]))) + "</tr>"
-        for t in res["timeline"])
+        "<tr>"
+        + "".join(
+            f"<td>{e(x)}</td>"
+            for x in (
+                f1(t["t_s"]),
+                f1(t["pulse_A"], 1, True),
+                f1(t["pulse_B"], 1, True),
+                f1(t["static_A"], 1, True),
+                f1(t["static_B"], 1, True),
+                *[f1(v) for v in t["snr_rx_db"]],
+                f1(t["snr_beam_db"]),
+                f1(t["motion_dps"]),
+            )
+        )
+        + "</tr>"
+        for t in res["timeline"]
+    )
     chirp_tbl = ""
     if c:
-        chirp_tbl = ("<h3>Chirps</h3><table class='tbl'><tr><th>chirp</th>"
-                     + "".join(f"<th>{i}</th>" for i in range(len(c["per_chirp_db"]))) + "<th>average</th></tr>"
-                     + f"<tr><td>{e(c['rx'])} SNR (dB)</td>" + "".join(f"<td>{f1(v)}</td>" for v in c["per_chirp_db"])
-                     + f"<td>{f1(c['avg_db'])}</td></tr></table>")
+        chirp_tbl = (
+            "<h3>Chirps</h3><table class='tbl'><tr><th>chirp</th>"
+            + "".join(f"<th>{i}</th>" for i in range(len(c["per_chirp_db"])))
+            + "<th>average</th></tr>"
+            + f"<tr><td>{e(c['rx'])} SNR (dB)</td>"
+            + "".join(f"<td>{f1(v)}</td>" for v in c["per_chirp_db"])
+            + f"<td>{f1(c['avg_db'])}</td></tr></table>"
+        )
     notes = "".join(f"<li>{e(nt)}</li>" for nt in res["notes"]) or "<li>none</li>"
-    data = json.dumps(jsonable(charts), allow_nan=False).replace("</", "<\\/")
-    page = (REPORT_HTML.replace("__TITLE__", e(title_prefix + "Beamforming test — " + res["capture"]))
-            .replace("__SUB__", e(f"{res['made']} · {res['path']}"))
-            .replace("__SUMMARY__", summary).replace("__NOTES__", notes)
-            .replace("__SCAN__", scan_rows).replace("__TIMELINE__", tl_rows).replace("__CHIRPS__", chirp_tbl)
-            .replace("__BIN__", str(res["best_bin"])).replace("__NB__", e(f"{res['noise_band_hz'][0]:g}–{res['noise_band_hz'][1]:g}"))
-            .replace("__JS__", REPORT_JS).replace("__DATA__", data))
+    data = json.dumps(jsonable(charts), allow_nan=False).replace("</", "<\\/")  # "</" escaped inside <script>
+    page = (
+        REPORT_HTML.replace("__TITLE__", e(title_prefix + "Beamforming test — " + res["capture"]))
+        .replace("__SUB__", e(f"{res['made']} · {res['path']}"))
+        .replace("__SUMMARY__", summary)
+        .replace("__NOTES__", notes)
+        .replace("__SCAN__", scan_rows)
+        .replace("__TIMELINE__", tl_rows)
+        .replace("__CHIRPS__", chirp_tbl)
+        .replace("__BIN__", str(res["best_bin"]))
+        .replace("__NB__", e(f"{res['noise_band_hz'][0]:g}–{res['noise_band_hz'][1]:g}"))
+        .replace("__JS__", REPORT_JS)
+        .replace("__DATA__", data)
+    )
     with open(base + ".html", "w", encoding="utf-8", newline="\n") as fh:
         fh.write(page)
     return [base + ".json", base + ".html"]
 
 
+# HTML template of the wrist report; write_reports replaces the __NAME__ placeholders.
 REPORT_HTML = """<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>__TITLE__</title>
@@ -1111,6 +1543,7 @@ __TIMELINE__</table></details></div>
 </body></html>
 """
 
+# Chart script of the report (inline SVG, no libraries); it reads the chart data from the bf-data JSON element.
 REPORT_JS = r"""
 (function () {
   'use strict';
@@ -1384,12 +1817,24 @@ REPORT_JS = r"""
 
 # ----------------------------------------------------------------------------------------------- self-test
 
+# Chirp settings of the synthetic captures: start and end frequency (Hz), ADC sample rate (Hz), chirp repetition
+# time (s).
 SYN = {"f0": 58e9, "f1": 63499298706.0, "fs_adc": 2e6, "chirp_s": 0.000999725}
 
 
 def synth_radar(secs, targets, ch_phase_deg, ch_gain, noise_lsb, chirps=4, fs_frame=200.0, seed=1):
     """Raw 12-bit frames (frames, 3, chirps, 256) of point targets with a real-valued IF like the chip.
-    targets: dicts with r_m, uA, uB, amp (LSB) and optional disp(t) -> metres."""
+
+    Args:
+        secs: Length, s.
+        targets: Dicts with r_m, uA, uB, amp (LSB) and optional disp(t) -> metres.
+        ch_phase_deg: Phase offset of each RX, deg.
+        ch_gain: Gain of each RX.
+        noise_lsb: Standard deviation of the Gaussian noise added to every sample, LSB.
+        chirps: Chirps per frame.
+        fs_frame: Frame rate, frames/s.
+        seed: Random seed of the noise.
+    """
     rng = np.random.default_rng(seed)
     N = 256
     lam = C0 / (0.5 * (SYN["f0"] + SYN["f1"]))
@@ -1405,25 +1850,48 @@ def synth_radar(secs, targets, ch_phase_deg, ch_gain, noise_lsb, chirps=4, fs_fr
         for tg in targets:
             r = tg["r_m"] + (tg["disp"](t) if tg.get("disp") else np.zeros_like(t))
             psi = 2 * np.pi * D_LAMBDA * np.array([tg["uA"], tg["uB"], 0.0]) + np.radians(ch_phase_deg)
-            arg = ((2 * np.pi * 2 * tg["r_m"] * slope / C0) * tn)[None, None, None, :] \
-                + (4 * np.pi * r / lam)[:, None, :, None] + psi[None, :, None, None]
+            arg = (
+                ((2 * np.pi * 2 * tg["r_m"] * slope / C0) * tn)[None, None, None, :]
+                + (4 * np.pi * r / lam)[:, None, :, None]
+                + psi[None, :, None, None]
+            )
             sig += tg["amp"] * gain * np.cos(arg)
         out[a:b] = np.clip(np.round(sig + 2048.0), 0, 4095).astype(np.uint16)
     return out
 
 
 def write_capture(folder, radar, fs_frame, gyro_dps=None):
+    """Write a synthetic capture folder in the layout Capture reads.
+
+    Args:
+        folder: New capture folder.
+        radar: Raw frames from synth_radar.
+        fs_frame: Frame rate, frames/s.
+        gyro_dps: Optional gyro data (N, 3) in deg/s, written as Bmi270_00/ samples every 5 ms.
+    """
     rd = os.path.join(folder, "RadarIfxAvian_00")
     os.makedirs(rd)
     np.save(os.path.join(rd, "radar.npy"), radar)
-    cfg = {"device_config": {"fmcw_single_shape": {
-        "start_frequency_Hz": SYN["f0"], "end_frequency_Hz": SYN["f1"], "sample_rate_Hz": SYN["fs_adc"],
-        "num_samples_per_chirp": radar.shape[3], "num_chirps_per_frame": radar.shape[2],
-        "chirp_repetition_time_s": SYN["chirp_s"], "frame_repetition_time_s": 1.0 / fs_frame, "rx_antennas": [1, 2, 3]}}}
+    cfg = {
+        "device_config": {
+            "fmcw_single_shape": {
+                "start_frequency_Hz": SYN["f0"],
+                "end_frequency_Hz": SYN["f1"],
+                "sample_rate_Hz": SYN["fs_adc"],
+                "num_samples_per_chirp": radar.shape[3],
+                "num_chirps_per_frame": radar.shape[2],
+                "chirp_repetition_time_s": SYN["chirp_s"],
+                "frame_repetition_time_s": 1.0 / fs_frame,
+                "rx_antennas": [1, 2, 3],
+            }
+        }
+    }
     with open(os.path.join(rd, "config.json"), "w") as fh:
         json.dump(cfg, fh)
-    np.save(os.path.join(folder, "radar_timestamps_us.npy"),
-            1_000_000 + np.round(np.arange(len(radar)) * 1e6 / fs_frame).astype(np.int64))
+    np.save(
+        os.path.join(folder, "radar_timestamps_us.npy"),
+        1_000_000 + np.round(np.arange(len(radar)) * 1e6 / fs_frame).astype(np.int64),
+    )
     if gyro_dps is not None:
         imd = os.path.join(folder, "Bmi270_00")
         os.makedirs(imd)
@@ -1439,15 +1907,25 @@ def write_capture(folder, radar, fs_frame, gyro_dps=None):
 def pulse_wave(t, bpm=72.0, p2p_m=50e-6):
     """A pulse-like periodic displacement (three harmonics) with the given peak-to-peak size."""
     f = bpm / 60.0
-    shape = lambda tt: (np.sin(2 * np.pi * f * tt) + 0.5 * np.sin(4 * np.pi * f * tt + 0.8)
-                        + 0.25 * np.sin(6 * np.pi * f * tt + 1.6))
+    shape = lambda tt: (
+        np.sin(2 * np.pi * f * tt) + 0.5 * np.sin(4 * np.pi * f * tt + 0.8) + 0.25 * np.sin(6 * np.pi * f * tt + 1.6)
+    )
     return p2p_m * shape(t) / np.ptp(shape(np.linspace(0, 1 / f, 2000)))
 
 
 def selftest(keep=False):
+    """Synthetic end-to-end check: builds captures in a temporary folder and runs the analysis on them.
+
+    Args:
+        keep: Keep the temporary folder (captures and reports) instead of deleting it.
+
+    Returns:
+        Exit code: 0 if every check passed, else 1.
+    """
     checks = []
 
     def check(name, good, detail):
+        """Record one check and print PASS/FAIL with its detail."""
         checks.append(bool(good))
         print(f"  {'PASS' if good else 'FAIL'}  {name}: {detail}")
 
@@ -1455,6 +1933,7 @@ def selftest(keep=False):
     opt = build_parser().parse_args([])
     tmp = tempfile.mkdtemp(prefix="bf_selftest_")
     try:
+        # Range DFT against numpy's rfft.
         rng = np.random.default_rng(3)
         raw = rng.integers(0, 4096, (50, 3, 2, 256)).astype(np.uint16)
         got = range_bins(raw, 0, 50, [1, 2, 7])
@@ -1465,43 +1944,72 @@ def selftest(keep=False):
         err = float(np.max(np.abs(got - ref)) / np.max(np.abs(ref)))
         check("range DFT = numpy rfft", err < 1e-4, f"max relative error {err:.1e}")
 
+        # Reflector at 0 deg: find it, measure the RX phase offsets, save and reload them as the calibration.
         bin_m = C0 / (2 * (SYN["f1"] - SYN["f0"]))
         lam = C0 / (0.5 * (SYN["f0"] + SYN["f1"]))
         offs, gains = (40.0, -65.0, 0.0), (1.1, 0.9, 1.0)
         leak = {"r_m": 0.3 * bin_m, "uA": 0.0, "uB": 0.0, "amp": 800.0}
         refl0 = os.path.join(tmp, "refl_0deg")
-        write_capture(refl0, synth_radar(5, [leak, {"r_m": 11 * bin_m, "uA": 0.0, "uB": 0.0, "amp": 300.0}],
-                                         offs, gains, 8.0, seed=4), 200.0)
+        write_capture(
+            refl0,
+            synth_radar(5, [leak, {"r_m": 11 * bin_m, "uA": 0.0, "uB": 0.0, "amp": 300.0}], offs, gains, 8.0, seed=4),
+            200.0,
+        )
         rr = analyze_reflector(Capture(refl0), opt, None)
-        check("reflector found", rr["bin"] == 11, f"bin {rr['bin']} ({100 * rr['range_m']:.1f} cm), "
-                                                   f"{rr['peak_over_median_db']:.1f} dB over the median")
-        check("RX phase offsets", abs(rr["phase_A_deg"] - 40) < 1 and abs(rr["phase_B_deg"] + 65) < 1,
-              f"A {rr['phase_A_deg']:+.2f} (true +40), B {rr['phase_B_deg']:+.2f} (true -65)")
+        check(
+            "reflector found",
+            rr["bin"] == 11,
+            f"bin {rr['bin']} ({100 * rr['range_m']:.1f} cm), {rr['peak_over_median_db']:.1f} dB over the median",
+        )
+        check(
+            "RX phase offsets",
+            abs(rr["phase_A_deg"] - 40) < 1 and abs(rr["phase_B_deg"] + 65) < 1,
+            f"A {rr['phase_A_deg']:+.2f} (true +40), B {rr['phase_B_deg']:+.2f} (true -65)",
+        )
         cal_path = os.path.join(tmp, "cal.json")
         save_cal(rr, cal_path)
         cal = load_cal(cal_path)
 
+        # Reflector at +30 deg (pair A) / -15 deg (pair B), angles after calibration.
         uA, uB = 0.5, math.sin(math.radians(-15))
         refl1 = os.path.join(tmp, "refl_30deg")
-        write_capture(refl1, synth_radar(5, [leak, {"r_m": 11 * bin_m, "uA": uA, "uB": uB, "amp": 300.0}],
-                                         offs, gains, 8.0, seed=5), 200.0)
+        write_capture(
+            refl1,
+            synth_radar(5, [leak, {"r_m": 11 * bin_m, "uA": uA, "uB": uB, "amp": 300.0}], offs, gains, 8.0, seed=5),
+            200.0,
+        )
         r1 = analyze_reflector(Capture(refl1), opt, cal)
         aa = r1["angle_after_cal_deg"]
-        check("reflector angle after calibration", abs(aa["A"] - 30) < 1 and abs(aa["B"] + 15) < 1,
-              f"A {aa['A']:+.2f} (true +30), B {aa['B']:+.2f} (true -15)")
+        check(
+            "reflector angle after calibration",
+            abs(aa["A"] - 30) < 1 and abs(aa["B"] + 15) < 1,
+            f"A {aa['A']:+.2f} (true +30), B {aa['B']:+.2f} (true -15)",
+        )
 
+        # Spatial spectra of a single source at +20 deg.
         th = np.arange(-90.0, 90.001, 0.25)
         a0 = steer2(np.array([math.sin(math.radians(20))]))
         sp = doa_spectra(a0 @ a0.conj().T + 0.01 * np.eye(2), np.sin(np.radians(th)))
         pk = {k: float(th[np.argmax(v)]) for k, v in sp.items()}
-        check("Bartlett / MVDR / ESBM (Algorithm 2) peaks", all(abs(pk[k] - 20) <= 0.5 for k in ("bartlett", "mvdr", "esbm")),
-              f"{pk['bartlett']:+.2f} / {pk['mvdr']:+.2f} / {pk['esbm']:+.2f} (true +20)")
-        print(f"  info  the paper's Eq. 18 as printed peaks at {pk['eq18']:+.1f} deg for the same source at +20 deg "
-              f"(its minimum is at {float(th[np.argmin(sp['eq18'])]):+.1f})")
+        check(
+            "Bartlett / MVDR / ESBM (Algorithm 2) peaks",
+            all(abs(pk[k] - 20) <= 0.5 for k in ("bartlett", "mvdr", "esbm")),
+            f"{pk['bartlett']:+.2f} / {pk['mvdr']:+.2f} / {pk['esbm']:+.2f} (true +20)",
+        )
+        print(
+            f"  info  the paper's Eq. 18 as printed peaks at {pk['eq18']:+.1f} deg for the same source at +20 deg "
+            f"(its minimum is at {float(th[np.argmin(sp['eq18'])]):+.1f})"
+        )
 
+        # Wrist capture: a pulsing target and a strong static return in bin 2, TX leakage, a gyro burst at 20-22 s.
         pA, pB = 0.17, -0.26
-        moving = {"r_m": 2 * bin_m, "uA": pA, "uB": pB, "amp": 150.0,
-                  "disp": lambda t: pulse_wave(t) + 150e-6 * np.sin(2 * np.pi * 0.25 * t)}
+        moving = {
+            "r_m": 2 * bin_m,
+            "uA": pA,
+            "uB": pB,
+            "amp": 150.0,
+            "disp": lambda t: pulse_wave(t) + 150e-6 * np.sin(2 * np.pi * 0.25 * t),
+        }
         static = {"r_m": 2 * bin_m, "uA": -0.35, "uB": 0.25, "amp": 600.0}
         secs = 40
         tg = np.arange(secs * 200) / 200.0
@@ -1514,26 +2022,47 @@ def selftest(keep=False):
         an = res["angles"]
         check("best bin", res["best_bin"] == 2, f"bin {res['best_bin']} (true 2)")
         tA, tB = u_to_deg(pA), u_to_deg(pB)
-        check("pulse angle", abs(an["pulse"]["A"] - tA) < 2 and abs(an["pulse"]["B"] - tB) < 2,
-              f"A {an['pulse']['A']:+.2f} (true {tA:+.2f}), B {an['pulse']['B']:+.2f} (true {tB:+.2f})")
+        check(
+            "pulse angle",
+            abs(an["pulse"]["A"] - tA) < 2 and abs(an["pulse"]["B"] - tB) < 2,
+            f"A {an['pulse']['A']:+.2f} (true {tA:+.2f}), B {an['pulse']['B']:+.2f} (true {tB:+.2f})",
+        )
         best = next(d for d in res["scan"] if d["bin"] == 2)
         sA, sB = u_to_deg(-0.35), u_to_deg(0.25)
-        check("raw (paper's) angle follows the strong static return",
-              abs(best["static_A"] - sA) < 6 and abs(best["static_B"] - sB) < 6,
-              f"A {best['static_A']:+.2f} (static return {sA:+.2f}), B {best['static_B']:+.2f} ({sB:+.2f})")
+        check(
+            "raw (paper's) angle follows the strong static return",
+            abs(best["static_A"] - sA) < 6 and abs(best["static_B"] - sB) < 6,
+            f"A {best['static_A']:+.2f} (static return {sA:+.2f}), B {best['static_B']:+.2f} ({sB:+.2f})",
+        )
         g_exp = float(db(sum(v * v for v in gains) / max(gains) ** 2))
-        check("max-SNR beam gain", abs(res["beam_gain_db"] - g_exp) < 1.0,
-              f"{res['beam_gain_db']:+.2f} dB over {res['best_rx']} (maximal-ratio expectation {g_exp:+.2f})")
-        check("steered beam points at the pulse", abs(res["steered_u"][0] - pA) <= 0.08 and abs(res["steered_u"][1] - pB) <= 0.08,
-              f"uA {res['steered_u'][0]:+.2f} uB {res['steered_u'][1]:+.2f} (true {pA:+.2f} {pB:+.2f}, grid 0.05)")
+        check(
+            "max-SNR beam gain",
+            abs(res["beam_gain_db"] - g_exp) < 1.0,
+            f"{res['beam_gain_db']:+.2f} dB over {res['best_rx']} (maximal-ratio expectation {g_exp:+.2f})",
+        )
+        check(
+            "steered beam points at the pulse",
+            abs(res["steered_u"][0] - pA) <= 0.08 and abs(res["steered_u"][1] - pB) <= 0.08,
+            f"uA {res['steered_u'][0]:+.2f} uB {res['steered_u'][1]:+.2f} (true {pA:+.2f} {pB:+.2f}, grid 0.05)",
+        )
         ct = res["chirps_test"]
         cg = ct["gain_db"]
-        check("chirp averaging gain", abs(cg - 10 * math.log10(4)) < 1.0, f"{cg:+.2f} dB (white noise {10 * math.log10(4):+.2f})")
-        check("receiver-noise split", abs(ct["frame_noise_excess_db"]) < 1.0 and abs(ct["far_avg_gain_db"] - 6.02) < 1.0,
-              f"frame-level part {ct['frame_noise_excess_db']:+.2f} dB (white noise: 0), empty-bin averaging gain "
-              f"{ct['far_avg_gain_db']:.2f} dB (6.02)")
-        check("noise independent between antennas", res["noise_coherence_max"] < 0.15,
-              f"max coherence {res['noise_coherence_max']:.3f}")
+        check(
+            "chirp averaging gain",
+            abs(cg - 10 * math.log10(4)) < 1.0,
+            f"{cg:+.2f} dB (white noise {10 * math.log10(4):+.2f})",
+        )
+        check(
+            "receiver-noise split",
+            abs(ct["frame_noise_excess_db"]) < 1.0 and abs(ct["far_avg_gain_db"] - 6.02) < 1.0,
+            f"frame-level part {ct['frame_noise_excess_db']:+.2f} dB (white noise: 0), empty-bin averaging gain "
+            f"{ct['far_avg_gain_db']:.2f} dB (6.02)",
+        )
+        check(
+            "noise independent between antennas",
+            res["noise_coherence_max"] < 0.15,
+            f"max coherence {res['noise_coherence_max']:.3f}",
+        )
         hr = res["pulse"]["beam"]["hr_bpm"]
         check("heart rate (waveform, no circle fit)", abs(hr - 72) < 2, f"{hr:.2f} bpm (true 72)")
         cs = res["displacement"]["beam"]["centre_spread"]
@@ -1542,11 +2071,18 @@ def selftest(keep=False):
         tp = robust_p2p(true_d, 200.0)
         ep = res["displacement"]["beam"]["p2p_um"]
         check("displacement size", 0.8 < ep / tp < 1.25, f"{ep:.1f} um p2p (true {tp:.1f} um)")
-        flagged = [k for k, t in enumerate(res["timeline"]) if t["motion_dps"] is not None and t["motion_dps"] > MOTION_DPS]
+        flagged = [
+            k for k, t in enumerate(res["timeline"]) if t["motion_dps"] is not None and t["motion_dps"] > MOTION_DPS
+        ]
         check("IMU motion window", flagged == [4], f"flagged windows {flagged} (true [4] = 20-25 s)")
         paths = write_reports(res, charts, os.path.join(tmp, "reports"), title_prefix="SYNTHETIC self-test — ")
-        check("reports written", all(os.path.getsize(p) > 1000 for p in paths), ", ".join(os.path.basename(p) for p in paths))
+        check(
+            "reports written",
+            all(os.path.getsize(p) > 1000 for p in paths),
+            ", ".join(os.path.basename(p) for p in paths),
+        )
 
+        # Info only: a target 3 mm away (inside bin 0), pulse angle read in bin 1, for four target phases.
         errs = []
         for k in range(4):
             near = {"r_m": 0.003 + k * lam / 16, "uA": pA, "uB": pB, "amp": 400.0, "disp": lambda t: pulse_wave(t)}
@@ -1554,9 +2090,12 @@ def selftest(keep=False):
             xs = range_bins(rad, 0, len(rad), [1])[:, :, 0, 0].T
             Sp, _ = band_cov(xs, 200.0, (PULSE_BAND, (20.0, 90.0)), 8.0)
             errs.append((u_to_deg(pair_u(Sp, 0, 2)) - u_to_deg(pA), u_to_deg(pair_u(Sp, 1, 2)) - u_to_deg(pB)))
-        print("  info  real-valued IF, target 3 mm away (inside bin 0), pulse angle read in bin 1: errors "
-              + ", ".join(f"A {a:+.1f}/B {b:+.1f}" for a, b in errs) + " deg for four target phases"
-              " (the mirror frequency mixes in; read wrist angles as a placement indicator)")
+        print(
+            "  info  real-valued IF, target 3 mm away (inside bin 0), pulse angle read in bin 1: errors "
+            + ", ".join(f"A {a:+.1f}/B {b:+.1f}" for a, b in errs)
+            + " deg for four target phases"
+            " (the mirror frequency mixes in; read wrist angles as a placement indicator)"
+        )
     finally:
         if keep:
             print(f"  kept: {tmp}")
@@ -1569,18 +2108,28 @@ def selftest(keep=False):
 
 # ----------------------------------------------------------------------------------------------- main
 
+
 def build_parser():
-    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0],
-                                 epilog="Procedure and how to read the results: docs/beamforming_test.md")
+    """Command-line parser (the self-test also uses it for the default options)."""
+    ap = argparse.ArgumentParser(
+        description=__doc__.split("\n\n")[0], epilog="Procedure and how to read the results: docs/beamforming_test.md"
+    )
     ap.add_argument("captures", nargs="*", help="capture folders, or folders above them")
     ap.add_argument("--reflector", action="store_true", help="reflector check: strongest far bin, RX phase offsets")
-    ap.add_argument("--save-cal", action="store_true", help="with --reflector: save the offsets as the RX calibration "
-                                                            "(only for a reflector at 0 deg)")
+    ap.add_argument(
+        "--save-cal",
+        action="store_true",
+        help="with --reflector: save the offsets as the RX calibration (only for a reflector at 0 deg)",
+    )
     ap.add_argument("--cal", default=DEFAULT_CAL, help="calibration file (default host/beamform_cal.json)")
     ap.add_argument("--no-cal", action="store_true", help="ignore the calibration file")
     ap.add_argument("--bins", type=parse_bins, default=parse_bins("1-6"), help="range bins to score (default 1-6)")
-    ap.add_argument("--refl-bins", type=parse_span, default=(9, 100),
-                    help="reflector search bins (default 9-100, about 25 cm to 2.7 m)")
+    ap.add_argument(
+        "--refl-bins",
+        type=parse_span,
+        default=(9, 100),
+        help="reflector search bins (default 9-100, about 25 cm to 2.7 m)",
+    )
     ap.add_argument("--t0", type=float, help="start, seconds after the first frame")
     ap.add_argument("--t1", type=float, help="end, seconds after the first frame")
     ap.add_argument("--win", type=float, default=5.0, help="window for the per-window angles, s (default 5)")
@@ -1594,6 +2143,7 @@ def build_parser():
 
 
 def main():
+    """Command-line entry point: self-test, reflector check or wrist analysis of each capture found."""
     try:
         sys.stdout.reconfigure(errors="replace")
     except AttributeError:
@@ -1608,8 +2158,11 @@ def main():
     if opt.save_cal and (not opt.reflector or len(caps) != 1):
         ap.error("--save-cal goes with --reflector and exactly one capture")
     cal = None if opt.no_cal else load_cal(opt.cal)
-    print(f"calibration: {opt.cal} (reflector capture {cal.get('capture', '?')}, made {cal.get('made', '?')})" if cal
-          else "calibration: none - angles include the RX phase offsets")
+    print(
+        f"calibration: {opt.cal} (reflector capture {cal.get('capture', '?')}, made {cal.get('made', '?')})"
+        if cal
+        else "calibration: none - angles include the RX phase offsets"
+    )
     os.makedirs(opt.out, exist_ok=True)
     for path in caps:
         cap = Capture(path)

@@ -1,0 +1,8 @@
+# Kept in their original layout (see docs/CODING_STYLE.md, "Third-party and generated code")
+src/bmi270_config.c
+src/stm32h7xx_hal_conf.h
+usb/usbd_desc.c
+usb/usbd_desc.h
+lib/**
+third_party/**
+build/**

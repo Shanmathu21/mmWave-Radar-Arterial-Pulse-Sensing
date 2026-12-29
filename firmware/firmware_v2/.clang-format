@@ -1,0 +1,58 @@
+# clang-format configuration for the firmware_v2 sources (src/, usb/).
+# Rules are described in docs/CODING_STYLE.md. Format a file with:
+#   clang-format -i src/<file>.c
+# Files adapted from vendor templates or generated are listed in .clang-format-ignore and keep their layout.
+---
+Language: Cpp
+BasedOnStyle: LLVM
+
+# Layout
+IndentWidth: 4
+ContinuationIndentWidth: 4
+UseTab: Never
+ColumnLimit: 120
+LineEnding: DeriveLF
+InsertNewlineAtEOF: true
+MaxEmptyLinesToKeep: 1
+KeepEmptyLines:
+  AtStartOfBlock: false
+SeparateDefinitionBlocks: Always
+
+# Braces: function bodies on their own line, control statements K&R, braces always present
+BreakBeforeBraces: Custom
+BraceWrapping:
+  AfterFunction: true
+  AfterControlStatement: Never
+  AfterStruct: false
+  AfterEnum: false
+  AfterUnion: false
+  BeforeElse: false
+  SplitEmptyFunction: false
+InsertBraces: true
+IndentCaseLabels: false
+
+# One statement per line
+AllowShortFunctionsOnASingleLine: None
+AllowShortIfStatementsOnASingleLine: Never
+AllowShortLoopsOnASingleLine: false
+AllowShortBlocksOnASingleLine: Never
+AllowShortCaseLabelsOnASingleLine: false
+AllowShortEnumsOnASingleLine: false
+
+# Alignment
+AlignConsecutiveMacros: AcrossComments
+AlignTrailingComments:
+  Kind: Always
+  OverEmptyLines: 0
+AlignAfterOpenBracket: Align
+AlignEscapedNewlines: Left
+AlignOperands: Align
+PointerAlignment: Right
+Cpp11BracedListStyle: true
+
+# Leave comments, string literals and include order as written
+ReflowComments: false
+BreakStringLiterals: false
+SortIncludes: Never
+IncludeBlocks: Preserve
+SpaceAfterCStyleCast: false

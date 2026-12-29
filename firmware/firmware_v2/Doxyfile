@@ -1,0 +1,27 @@
+# Doxygen configuration for the firmware_v2 API documentation.
+# Run from firmware/firmware_v2:  doxygen Doxyfile   ->  build/doxygen/html/index.html
+# Settings not listed here keep their Doxygen defaults.
+
+PROJECT_NAME           = "FYP_RADAR firmware v2"
+PROJECT_BRIEF          = "Radar + PPG + IMU recorder for the STM32H743 board"
+OUTPUT_DIRECTORY       = build/doxygen
+INPUT                  = README.md docs src usb
+FILE_PATTERNS          = *.c *.h *.md
+RECURSIVE              = NO
+EXCLUDE                = src/bmi270_config.c src/stm32h7xx_hal_conf.h usb/usbd_desc.c usb/usbd_desc.h
+USE_MDFILE_AS_MAINPAGE = docs/firmware_architecture.md
+OPTIMIZE_OUTPUT_FOR_C  = YES
+EXTRACT_ALL            = YES
+EXTRACT_STATIC         = YES
+JAVADOC_AUTOBRIEF      = NO
+MARKDOWN_SUPPORT       = YES
+SOURCE_BROWSER         = YES
+GENERATE_HTML          = YES
+GENERATE_LATEX         = NO
+HAVE_DOT               = NO
+QUIET                  = YES
+WARN_IF_UNDOCUMENTED   = NO
+ENABLE_PREPROCESSING   = YES
+MACRO_EXPANSION        = YES
+EXPAND_ONLY_PREDEF     = YES
+PREDEFINED             = STM32H743xx USE_HAL_DRIVER "__attribute__(x)="

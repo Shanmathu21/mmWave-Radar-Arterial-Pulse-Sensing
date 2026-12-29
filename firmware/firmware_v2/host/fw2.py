@@ -30,6 +30,7 @@ for a PC recording, and for a session:
     round2_walk/ ...
 plus the raw flash byte stream in captures/flash_raw/. Settings are changed in src/app_config.h (rebuild + flash).
 """
+
 import argparse
 import datetime
 import hashlib
@@ -43,10 +44,15 @@ import capture_lib  # noqa: E402
 import session_lib  # noqa: E402
 import fyp_proto as fp  # noqa: E402
 
-OUT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "captures"))
+OUT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "captures"))  # firmware_v2/captures/
 
 
 def open_board():
+    """Open the board's CDC port and a fresh packet parser; exit with a message if no board is found.
+
+    Returns:
+        (serial port, fyp_proto.Parser).
+    """
     port, _ = fp.find_port()
     if not port:
         sys.exit("board not found (USB 0483:5740) - is firmware v2 running and USB-C connected?")
@@ -54,9 +60,38 @@ def open_board():
     return s, fp.Parser()
 
 
-def pump(s, p, until, timeout, show=("CMD", "REC", "STATUS", "INFO", "CFG", "APP", "FLASH", "DUMP", "RADAR config",
-                                     "RADAR started", "PPG started", "IMU started")):
-    """read packets, print interesting log lines, return the first line starting with `until` (or None)."""
+def pump(
+    s,
+    p,
+    until,
+    timeout,
+    show=(
+        "CMD",
+        "REC",
+        "STATUS",
+        "INFO",
+        "CFG",
+        "APP",
+        "FLASH",
+        "DUMP",
+        "RADAR config",
+        "RADAR started",
+        "PPG started",
+        "IMU started",
+    ),
+):
+    """Read packets for up to `timeout` seconds and print log lines that start with one of `show`.
+
+    Args:
+        s: open serial port.
+        p: fyp_proto.Parser.
+        until: prefix (str or tuple of str) of the log line to wait for; None = just read until the timeout.
+        timeout: maximum time in seconds.
+        show: prefixes of the log lines to print.
+
+    Returns:
+        The first log line starting with `until`, or None on timeout.
+    """
     t_end = time.time() + timeout
     while time.time() < t_end:
         for typ, seq, ts, pl in p.feed(s.read(1 << 20)):
@@ -70,21 +105,31 @@ def pump(s, p, until, timeout, show=("CMD", "REC", "STATUS", "INFO", "CFG", "APP
 
 
 def dump_range(s, p, start, max_pages, quiet=False):
-    """request pages [start, start+max_pages) (0 = to the end); returns ({page: data}, ecc_flag_pages, done_log)."""
+    """Request flash pages [start, start+max_pages) (max_pages 0 = to the end) and collect the PKT_FLASH replies.
+
+    Waits up to 30 min for the "DUMP done" line.
+
+    Returns:
+        ({page: data}, ecc_flag_pages, done_log, order): done_log is the "DUMP done" line, or None if the dump was
+        refused or timed out; order lists (packet seq, page) in arrival order.
+    """
     s.write(fp.make_cmd(fp.CMD_FLASH_DUMP, struct.pack("<II", max_pages, start)))
     got, ecc_flags, done, t0 = {}, 0, None, time.time()
-    order = []                                           # (seq, page) in arrival order
+    order = []  # (seq, page) in arrival order
     t_end = time.time() + 1800
     while done is None and time.time() < t_end:
         for typ, seq, ts, pl in p.feed(s.read(1 << 20)):
             if typ == 6:
                 h = fp.FLASH_HDR.unpack_from(pl)
-                got[h[0]] = bytes(pl[fp.FLASH_HDR.size:fp.FLASH_HDR.size + h[3]])
+                got[h[0]] = bytes(pl[fp.FLASH_HDR.size : fp.FLASH_HDR.size + h[3]])
                 order.append((seq, h[0]))
                 ecc_flags += ((h[1] >> 4) & 3) != 0
                 if not quiet and len(got) % 2000 == 0:
-                    print(f"  {len(got)} pages ({len(got) * 2 / 1024:.1f} MB) "
-                          f"{len(got) * 2048 / (time.time() - t0) / 1e3:.0f} kB/s", flush=True)
+                    print(
+                        f"  {len(got)} pages ({len(got) * 2 / 1024:.1f} MB) "
+                        f"{len(got) * 2048 / (time.time() - t0) / 1e3:.0f} kB/s",
+                        flush=True,
+                    )
             elif typ == 2:
                 line = pl.decode(errors="replace")
                 if line.startswith("DUMP refused"):
@@ -96,11 +141,16 @@ def dump_range(s, p, start, max_pages, quiet=False):
 
 
 def _kv(line):
+    """Return the key=<digits> tokens of a log line as a dict of ints."""
     return {k: int(v) for k, v in (x.split("=") for x in line.split() if "=" in x and x.split("=")[1].isdigit())}
 
 
 def dump_all(s, p):
-    """read every stored page; returns (stream bytes, report dict). Pages lost on USB are re-requested."""
+    """Read every stored flash page; pages lost on USB are re-requested. Exits if the dump does not complete.
+
+    Returns:
+        (stream bytes, report dict): the pages concatenated in page order, and the page / ECC counters.
+    """
     print("reading the flash ...", flush=True)
     t0 = time.time()
     pages, ecc_flags, done, order = dump_range(s, p, 0, 0)
@@ -109,30 +159,51 @@ def dump_all(s, p):
     kv = _kv(done)
     n_dev = kv["pages"]
     retried = 0
-    # the board skips bad blocks and erased tail pages, so page numbers have legal holes: use the packet sequence
-    # number (consecutive for every page the board sent) to find what the USB link lost
+    # The board skips bad blocks and erased tail pages, so page numbers have legal holes: use the packet sequence
+    # number (consecutive for every page the board sent) to find what the USB link lost.
     order.sort()
-    missing = [(order[i][1] + 1, order[i + 1][0] - order[i][0] - 1) for i in range(len(order) - 1)
-               if order[i + 1][0] - order[i][0] > 1]
+    missing = [
+        (order[i][1] + 1, order[i + 1][0] - order[i][0] - 1)
+        for i in range(len(order) - 1)
+        if order[i + 1][0] - order[i][0] > 1
+    ]
     if order and len(pages) + sum(n for _, n in missing) < n_dev:
         missing.append((order[-1][1] + 1, n_dev - len(pages) - sum(n for _, n in missing)))
     if not order and n_dev:
         missing.append((0, n_dev))
     for start, n in missing:
         more, e2, _, _ = dump_range(s, p, start, n, quiet=True)
-        pages.update(more); ecc_flags += e2; retried += len(more)
+        pages.update(more)
+        ecc_flags += e2
+        retried += len(more)
     stream = b"".join(pages[k] for k in sorted(pages))
-    rep_ = {"pages": len(pages), "device_pages": n_dev, "refetched": retried, "bytes": len(stream),
-            "end_block": kv.get("end_block"), "recordings_on_flash": kv.get("recordings"),
-            "ecc_corrected": kv.get("ecc_corrected"), "ecc_uncorrectable": kv.get("ecc_uncorrectable"),
-            "ecc_flag_pages": ecc_flags, "dump_log": done}
-    print(f"  {len(pages)} pages (board: {n_dev}), re-fetched {retried}, {len(stream) / 1e6:.1f} MB in "
-          f"{time.time() - t0:.1f} s; ECC corrected {kv.get('ecc_corrected')}, uncorrectable {kv.get('ecc_uncorrectable')}")
+    rep_ = {
+        "pages": len(pages),
+        "device_pages": n_dev,
+        "refetched": retried,
+        "bytes": len(stream),
+        "end_block": kv.get("end_block"),
+        "recordings_on_flash": kv.get("recordings"),
+        "ecc_corrected": kv.get("ecc_corrected"),
+        "ecc_uncorrectable": kv.get("ecc_uncorrectable"),
+        "ecc_flag_pages": ecc_flags,
+        "dump_log": done,
+    }
+    print(
+        f"  {len(pages)} pages (board: {n_dev}), re-fetched {retried}, {len(stream) / 1e6:.1f} MB in "
+        f"{time.time() - t0:.1f} s; ECC corrected {kv.get('ecc_corrected')}, uncorrectable {kv.get('ecc_uncorrectable')}"
+    )
     return stream, rep_
 
 
 def build_all(stream, rep_, name):
-    """split the stream at each "REC started" line and build one capture folder per recording."""
+    """Save the raw stream, split it at each "REC started" line and build one capture folder per recording.
+
+    Session recordings go through session_lib.build_session(), the others through capture_lib.build().
+
+    Returns:
+        (caps, problems): the capture / session folders and a list of failed-check messages.
+    """
     stamp = datetime.datetime.now().astimezone()
     raw_dir = os.path.join(OUT, "flash_raw")
     os.makedirs(raw_dir, exist_ok=True)
@@ -144,10 +215,17 @@ def build_all(stream, rep_, name):
     starts = [i for i, pk in enumerate(pkts) if pk[0] == 2 and pk[3].startswith(b"REC started")]
     caps, problems = [], []
     for j, i0 in enumerate(starts):
-        part = pkts[i0:starts[j + 1] if j + 1 < len(starts) else len(pkts)]
+        part = pkts[i0 : starts[j + 1] if j + 1 < len(starts) else len(pkts)]
         sub = f"{name}{j + 1:02d}_"
-        extra = {"flash_dump": dict(rep_, raw=raw_path, recording_index=j + 1, recordings_in_dump=len(starts),
-                                    stream_crc_errors=fparser.crc_errors)}
+        extra = {
+            "flash_dump": dict(
+                rep_,
+                raw=raw_path,
+                recording_index=j + 1,
+                recordings_in_dump=len(starts),
+                stream_crc_errors=fparser.crc_errors,
+            )
+        }
         if session_lib.is_session(part):
             sess, lines, probs, notes = session_lib.build_session(part, OUT, sub, stamp, extra)
             caps.append(sess)
@@ -160,7 +238,9 @@ def build_all(stream, rep_, name):
         caps.append(cap)
         logs = info.get("firmware_logs", [])
         head = next((l for l in logs if l.startswith("REC started")), "")
-        why = next((l for l in logs if l.startswith(("REC stopping", "REC recorder ended"))), "(no stop line: power cut?)")
+        why = next(
+            (l for l in logs if l.startswith(("REC stopping", "REC recorder ended"))), "(no stop line: power cut?)"
+        )
         print(f"recording {j + 1}: {os.path.basename(cap)}\n  {head}\n  {why}")
         for k in ("radar", "ppg", "imu"):
             d = info.get(k)
@@ -169,8 +249,11 @@ def build_all(stream, rep_, name):
                 continue
             n = d.get("frames", d.get("samples"))
             gaps = d.get("frame_idx_gaps", d.get("service_idx_gaps", d.get("idx_gaps", 0)))
-            print(f"  {k:5s} {n:6d}  gaps {gaps}" + (f"  rate {d['rate_hz']:.2f} Hz" if "rate_hz" in d else "") +
-                  (f"  fifo_err {d['fifo_errors']}" if "fifo_errors" in d else ""))
+            print(
+                f"  {k:5s} {n:6d}  gaps {gaps}"
+                + (f"  rate {d['rate_hz']:.2f} Hz" if "rate_hz" in d else "")
+                + (f"  fifo_err {d['fifo_errors']}" if "fifo_errors" in d else "")
+            )
             if gaps:
                 problems.append(f"recording {j + 1} {k}: {gaps} gaps")
     if not starts:
@@ -188,6 +271,7 @@ def build_all(stream, rep_, name):
 
 
 def main():
+    """Parse the command line and run one fw2 command (see the module docstring)."""
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
     st = sub.add_parser("start")
@@ -212,6 +296,7 @@ def main():
     co = sub.add_parser("collect")
     co.add_argument("--name", default="rec_")
     a = ap.parse_args()
+    # Build the command payload before opening the port, so argument errors exit early.
     payload = b""
     if a.cmd == "ppgcfg":
         if a.defaults == bool(a.fields):
@@ -230,7 +315,7 @@ def main():
 
     s, p = open_board()
     time.sleep(0.3)
-    pump(s, p, None, 0.3, show=())                                # drop the backlog
+    pump(s, p, None, 0.3, show=())  # drop the backlog
     if a.cmd == "info":
         s.write(fp.make_cmd(fp.CMD_INFO))
         pump(s, p, "INFO bootloader", 5)
@@ -252,14 +337,32 @@ def main():
     elif a.cmd == "session":
         import threading
         import queue
-        print("bench session: tap the board 3x (like on the wrist) to start each round, or type t + Enter for a "
-              "virtual tap; Ctrl+C closes the session (data kept). Tap decisions are printed as they happen.")
+
+        print(
+            "bench session: tap the board 3x (like on the wrist) to start each round, or type t + Enter for a "
+            "virtual tap; Ctrl+C closes the session (data kept). Tap decisions are printed as they happen."
+        )
         s.write(fp.make_cmd(fp.CMD_SESSION, struct.pack("<III", a.pre, a.rec, a.post)))
         keys = queue.Queue()
         threading.Thread(target=lambda: [keys.put(line.strip()) for line in sys.stdin], daemon=True).start()
-        show = ("SESSION", "ARMED", "TAP", "SYNC", "SETTLE", "ROUND", "ERROR", "PWR", "REC stopped", "RADAR started", "PRE ",
-                "POST ", "WAIT ", "PHASE ",
-                "PPG started", "IMU started")
+        show = (
+            "SESSION",
+            "ARMED",
+            "TAP",
+            "SYNC",
+            "SETTLE",
+            "ROUND",
+            "ERROR",
+            "PWR",
+            "REC stopped",
+            "RADAR started",
+            "PRE ",
+            "POST ",
+            "WAIT ",
+            "PHASE ",
+            "PPG started",
+            "IMU started",
+        )
         t_pwr = 0
         try:
             while True:
@@ -267,7 +370,7 @@ def main():
                     if typ != 2:
                         continue
                     line = pl.decode(errors="replace")
-                    if line.startswith("PWR"):                   # one per second: show every 10th
+                    if line.startswith("PWR"):  # one per second: show every 10th
                         t_pwr += 1
                         if t_pwr % 10:
                             continue
@@ -295,7 +398,9 @@ def main():
                 n, end = len(caps), rep_["end_block"]
                 if problems:
                     print("CHECKS FAILED:\n  " + "\n  ".join(problems))
-                    ans = input(f"Erase anyway? The {n} recording(s) are saved above. Type ERASE to erase, Enter to keep: ")
+                    ans = input(
+                        f"Erase anyway? The {n} recording(s) are saved above. Type ERASE to erase, Enter to keep: "
+                    )
                     ok = ans.strip() == "ERASE"
                 else:
                     print(f"all checks passed: {n} recording(s) saved, {rep_['pages']} pages, 0 CRC / ECC errors")
@@ -326,8 +431,22 @@ def main():
         t0, nxt, end = time.time(), 5, None
         try:
             while end is None and time.time() - t0 < secs + 30:
-                end = pump(s, p, "REC stopped", 0.2, show=("REC", "RADAR config", "RADAR started", "PPG config",
-                                                             "PPG started", "IMU started", "CMD", "PERF"))
+                end = pump(
+                    s,
+                    p,
+                    "REC stopped",
+                    0.2,
+                    show=(
+                        "REC",
+                        "RADAR config",
+                        "RADAR started",
+                        "PPG config",
+                        "PPG started",
+                        "IMU started",
+                        "CMD",
+                        "PERF",
+                    ),
+                )
                 if time.time() - t0 >= nxt and end is None:
                     print(f"  {nxt} s", flush=True)
                     nxt += 5
