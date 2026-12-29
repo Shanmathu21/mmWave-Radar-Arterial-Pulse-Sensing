@@ -2,6 +2,9 @@
 session.json. Timed mode: one round "main"; any H10 sync knocks made in the PRE / POST phases are found here
 offline (same detector as the firmware, host/tapdetect.py) and listed in session.json -> offline_tap_gestures.
 Without knocks (sync walks, the field protocol from 2026-12-11) the H10 is aligned by host/sync_motion.py.
+Firmware 2.4.0 (2026-12-16): main = 30 s sync_start + activity + 30 s sync_end, all sensors, marked by "PHASE" log
+lines; knocks in sync_start / sync_end count as phase "pre" / "post" (so sync_h10.py works unchanged) and the
+phase times are in session.json -> phases (crop round1_main to the activity with them).
 
 All times are the MCU TIM2 1 MHz clock, unwrapped to 64 bit ONCE for the whole session, so session.json,
 session_imu/ and every roundN_*/ folder share one time axis (also past the 71.6-minute 32-bit wrap).
@@ -23,6 +26,7 @@ R_ROUND_END = re.compile(r"ROUND k=(\d+) end reason=(.+) elapsed_ms=(\d+)")
 R_SYNC = re.compile(r"SYNC k=(\d+) virtual=(\d) t_us=([\d,]+)")
 R_BURST = re.compile(r"TAP burst k=(\d+) n=(\d+) quiet_ms=(\d+) t_us=([\d,]*) mg=([\d,]*) result=(.+)")
 R_PWR = re.compile(r"PWR vdda_mv=(-?\d+) pvd_low=(\d)")
+R_PHASE = re.compile(r"PHASE (\S+) start_s=(\d+) dur_s=(\d+)")
 R_END = re.compile(r"SESSION end reason=(.+) rounds_done=(\d+)/(\d+) sync_marks=(\d+)")
 
 
@@ -56,6 +60,7 @@ def build_session(part, out_dir, sub, stamp, extra):
                                           extra_info=extra, cap_dir=os.path.join(sess, "session_imu"))
 
     rounds, syncs, bursts, errors, pwr = [], [], [], [], {"t_us": [], "vdda_mv": [], "pvd_low": []}
+    phases = []                                                  # firmware >= 2.4.0 timed MAIN
     end = None
     for idx, (i, ts, l) in enumerate(logs):
         if m := R_ROUND_START.match(l):
@@ -74,6 +79,8 @@ def build_session(part, out_dir, sub, stamp, extra):
             bursts.append({"k": int(m[1]), "n": int(m[2]), "quiet_ms": int(m[3]),
                            "t_us": [_to64(x, ts) for x in m[4].split(",") if x],
                            "peak_mg": [int(x) for x in m[5].split(",") if x], "result": m[6]})
+        elif m := R_PHASE.match(l):
+            phases.append({"name": m[1], "start_t_us": ts, "planned_start_s": int(m[2]), "dur_s": int(m[3])})
         elif m := R_PWR.match(l):
             pwr["t_us"].append(ts); pwr["vdda_mv"].append(int(m[1])); pwr["pvd_low"].append(int(m[2]))
         elif l.startswith("ERROR"):
@@ -114,9 +121,13 @@ def build_session(part, out_dir, sub, stamp, extra):
         t_imu, acc = td.load_board_imu(imu_cap)
         prm = td.TapParams.from_logs([l for _, _, l in logs if l.startswith("CFG tap")])
         main = [(r["start_t_us"], r["end_t_us"] or 1 << 62) for r in rounds]
+        ph_map = {"sync_start": "pre", "activity": "main", "sync_end": "post"}
         for b in td.detect(t_imu, acc, prm):
             ph = "main" if any(a <= b.t_us[0] <= e for a, e in main) else \
                  ("pre" if not main or b.t_us[0] < main[0][0] else "post")
+            if ph == "main" and phases:                          # 2.4.0: sync windows are inside main
+                last = [p_ for p_ in phases if p_["start_t_us"] <= b.t_us[0]]
+                ph = ph_map.get(last[-1]["name"], "main") if last else "pre"
             gestures.append({"t_us": b.t_us, "peak_mg": [round(x) for x in b.peak_mg], "phase": ph,
                              "accepted": b.accepted, "reason": b.reason})
     except (OSError, KeyError, ValueError):
@@ -133,7 +144,11 @@ def build_session(part, out_dir, sub, stamp, extra):
                 best["sync_candidate"] = True
             else:
                 no_knock.append(ph.upper())
-        if len(no_knock) == 2:
+        if phases:
+            no_knock = [{"PRE": "SYNC_START", "POST": "SYNC_END"}[x] for x in no_knock]
+        if len(no_knock) == 2 and phases:
+            notes.append("no knocks in either 30-s sync window: align the H10 with host/sync_motion.py (footsteps)")
+        elif len(no_knock) == 2:
             notes.append("no knocks in PRE or POST (expected with sync walks): align the H10 with host/sync_motion.py")
         elif no_knock:
             notes.append(f"no knock cluster (>= 2 knocks) found in {no_knock[0]} - sync_h10.py has one mark less "
@@ -160,7 +175,7 @@ def build_session(part, out_dir, sub, stamp, extra):
           "session_started": next((l for _, _, l in logs if l.startswith("SESSION started")), ""),
           "end": end, "rounds": rounds, "sync_marks": syncs, "tap_bursts": bursts, "errors": errors, "pwr": pwr,
           "tap_cfg_log": [l for _, _, l in logs if l.startswith("CFG tap")], "mode": "timed" if timed else "taps",
-          "offline_tap_gestures": gestures,
+          "offline_tap_gestures": gestures, "phases": phases,
           "problems": problems, "notes": notes}
     json.dump(sj, open(os.path.join(sess, "session.json"), "w"), indent=2)
     n_marks = sum(1 for g in gestures if g.get("sync_candidate")) if timed else len(real_syncs)

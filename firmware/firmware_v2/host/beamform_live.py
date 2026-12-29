@@ -941,6 +941,100 @@ def rank_best(marks):
     return max(clean, key=lambda m: m["q_reg"], default=None)
 
 
+ANG_MIN_DB = 6.0                # the pulse angle means little under this beam score (table: about 0-3 dB)
+ANG_MIN_COH = 0.5               # ... or under this coherence (same gates as the page's direction chart)
+REG_SAME = 0.05                 # beat regularity within this of another position counts as about the same
+STEP = "2–3 mm"                 # one placement step
+
+
+def move_advice(s, have_s, win_s, marks, t_reset):
+    """What to do next at the wrist, in plain words, from the current reading `s` (a result summary, or None
+    while collecting) and the saved positions.
+
+    Positions are compared (better / worse than the best so far), not steered by the sign of the angle: on the
+    wrist that sign is not verified (real-valued IF mirror at bin 1, near field at ~3 mm, chip orientation in
+    the strap unknown). The angle hint uses only "closer to 0° or not", which holds whatever the sign, because
+    a pulse centred between two antennas gives them the same phase. Positions saved after the last Restart
+    window (R) count as this position."""
+    if s is None or have_s < win_s - 0.25:
+        left = max(0.0, win_s - have_s)
+        return {"state": "wait", "head": "Hold still", "progress": min(1.0, have_s / win_s) if win_s else 1.0,
+                "lines": [f"{left:.0f} s until a full {win_s:.0f}-s reading at this position.",
+                          "Moved since the last reading? Press R (Restart window) so the old position's data is dropped."]}
+    here = [m for m in marks if m.get("t", -1) > t_reset]
+    before = [m for m in marks if m.get("t", -1) <= t_reset]
+    best_else = rank_best(before)
+    here_best = rank_best(here)
+    calibrated = bool(s.get("calibrated"))
+
+    def usable(m, k):
+        return (calibrated and m.get("calibrated") and m.get(f"pulse_{k}_deg") is not None
+                and (m.get("beam_cv_db") or -1e9) >= ANG_MIN_DB and (m.get(f"coh_{k}") or 0) >= ANG_MIN_COH)
+
+    ang = []
+    off = []
+    if not calibrated:
+        ang.append("Angle hint off: no reflector calibration for this radar.")
+    elif (s.get("beam_cv_db") or -1e9) < ANG_MIN_DB:
+        ang.append(f"Angle hint off: pulse score under {ANG_MIN_DB:g} dB.")
+    else:
+        prev = before[-1] if before else None
+        for k in ("A", "B"):
+            if not usable(s, k):
+                ang.append(f"Pair {k}: coherence {s.get(f'coh_{k}', 0):.2f} is under {ANG_MIN_COH:g}, no angle hint.")
+                continue
+            a = s[f"pulse_{k}_deg"]
+            if abs(a) > bt.ANGLE_OK_DEG:
+                off.append(k)
+            t = f"Pair {k}: {a:+.0f}°" + (" (centred)" if abs(a) <= bt.ANGLE_OK_DEG else " (off centre)")
+            if prev is not None and usable(prev, k):
+                pa = prev[f"pulse_{k}_deg"]
+                if abs(abs(a) - abs(pa)) >= 3.0:
+                    t += (f"; {abs(pa):.0f}° → {abs(a):.0f}° since {prev['label']}: "
+                          + ("the last move centred it" if abs(a) < abs(pa) else "the last move took it off centre"))
+            ang.append(t + ".")
+    ang_ok = calibrated and not off
+
+    if not s.get("q_clean"):
+        lines = [f"Why: {s.get('q_why') or 'no regular beat'}.",
+                 f"Slide {STEP} along the strap (across the artery), press R, and hold still."]
+        ref = here_best or best_else
+        if ref:
+            lines.append(f"Best so far: ★ {ref['label']} (beat regularity {ref['q_reg']:.2f}). If a few steps each way "
+                         "find nothing better, go back there.")
+        return {"state": "search", "head": "No clean pulse here: move", "lines": lines + ang}
+
+    reg = s["q_reg"]
+    if here_best is not None and (best_else is None or here_best["q_reg"] >= best_else["q_reg"] - REG_SAME):
+        if best_else is not None and here_best["q_reg"] < best_else["q_reg"]:
+            return {"state": "same", "head": f"{here_best['label']} is about as good as ★ {best_else['label']}",
+                    "lines": [f"Beat regularity {here_best['q_reg']:.2f} vs {best_else['q_reg']:.2f}. Try one more "
+                              f"{STEP} step; if that is worse, record at either."] + ang}
+        if ang_ok:
+            return {"state": "good", "head": f"Good spot: ★ {here_best['label']}. Record here",
+                    "lines": ["Clean beat, the best so far"
+                              + (", and the pulse angle within ±%g° on both pairs." % bt.ANGLE_OK_DEG if calibrated
+                                 else "."),
+                              f"To be sure, try one {STEP} step each way; come back here if both are worse."] + ang}
+        return {"state": "saved", "head": f"★ {here_best['label']} is the best so far",
+                "lines": [f"Slide {STEP} further, press R, and compare. If the next position is worse, come back here "
+                          "and Record."] + ang}
+    if best_else is None:
+        return {"state": "save", "head": "Clean pulse: save this position (M)",
+                "lines": [f"Then slide {STEP} along the strap, press R, and compare."] + ang}
+    d = reg - best_else["q_reg"]
+    vs = f"beat regularity {reg:.2f} vs {best_else['q_reg']:.2f} at ★ {best_else['label']}"
+    if d > REG_SAME:
+        return {"state": "better", "head": f"Better than ★ {best_else['label']}: save it (M)",
+                "lines": [vs + ".", f"Keep going the same way, {STEP} at a time, while it keeps improving."] + ang}
+    if d >= -REG_SAME:
+        return {"state": "same", "head": f"About the same as ★ {best_else['label']}",
+                "lines": [vs + ".", f"Save it (M) and try one more {STEP} step. If that is worse, ★ "
+                          f"{best_else['label']} is the spot."] + ang}
+    return {"state": "worse", "head": f"Worse than ★ {best_else['label']}: go back",
+            "lines": [vs + ".", f"Return to ★ {best_else['label']}, then try {STEP} the other way."] + ang}
+
+
 def hr_subharmonic(f, p, hr):
     """Over 12 s the pulse's 2nd harmonic can beat the fundamental. If half the rate is still in the band
     and its peak holds at least 40 % of the power, take the half. Returns (bpm, peak over the band median, dB).
@@ -1002,6 +1096,7 @@ class Engine:
         self.rec, self.saved, self.messages = None, [], collections.deque(maxlen=6)
         self.history = collections.deque(maxlen=HISTORY)
         self.marks = []
+        self.t_reset = -1.0                                  # last Restart window (s since start): marks after it = here
         self.result = self.refl = None
         self.error = self.error_an = None
         self.t_start = time.time()
@@ -1057,6 +1152,7 @@ class Engine:
         with self.lock:
             self.n_valid = 0
             self.result = None
+            self.t_reset = time.time() - self.t_start
         return True, "window restarted: hold still"
 
     # -- analysis
@@ -1395,6 +1491,10 @@ class Engine:
             best = max(self.history, key=lambda h: h["beam_cv_db"] if h["beam_cv_db"] is not None else -1e9,
                        default=None)
             best_mark = rank_best(self.marks)
+            res = self.result
+            advice = (move_advice(res["summary"] if res and not res.get("collecting") else None,
+                                  min(self.n_valid, self.win_n) / self.fs, self.opt.win, self.marks, self.t_reset)
+                      if self.mode == "wrist" else None)
             rec = self.rec
             st = {"source": self.info["desc"], "kind": self.info["kind"], "mode": self.mode,
                   "settings": self.settings_text(), "fs": self.fs, "fps_measured": fps, "frames": self.n_total,
@@ -1414,7 +1514,7 @@ class Engine:
                                "hr": h.get("q_hr_bpm"), "h10": h.get("h10_hr_bpm"), "clean": h.get("q_clean")}
                               for h in hist],
                   "trail": [[h["uA"], h["uB"]] for h in list(self.history)[-20:] if h["t"] >= t_now - 30.0],
-                  "marks": self.marks, "best": best, "best_mark": best_mark,
+                  "marks": self.marks, "best": best, "best_mark": best_mark, "advice": advice,
                   "angle_ok_deg": bt.ANGLE_OK_DEG, "pulse_band": bt.PULSE_BAND, "noise_band": self.noise,
                   "bin_cm": 100.0 * self.bin_m, "chirps": self.chirps,
                   "h10": self.h10.state() if self.h10 else None}
@@ -1902,6 +2002,28 @@ def selftest():
           {"n": 3, "q_reg": 0.8, "q_clean": True}]
     check("ranking", rank_best(mk)["n"] == 3 and rank_best(mk[:1]) is None,
           "best = most regular clean reading; unclean readings are never best")
+
+    # next-move advice: hold still / search / save / better / worse / same / good, and the angle hint
+    def rd(t, reg, clean=True, A=0.0, B=0.0, cal=True, **kw):
+        return dict({"t": t, "q_reg": reg, "q_clean": clean, "q_why": "" if clean else "irregular", "calibrated": cal,
+                     "beam_cv_db": 20.0, "pulse_A_deg": A, "pulse_B_deg": B, "coh_A": 0.9, "coh_B": 0.9}, **kw)
+    P1 = dict(rd(10, 0.70, A=25.0), n=1, label="P1")
+    P2 = dict(rd(30, 0.80), n=2, label="P2")
+    st_ = {name: move_advice(*args)["state"] for name, args in {
+        "wait": (None, 3.0, 12.0, [], -1.0),
+        "search": (rd(40, 0.3, clean=False), 12.0, 12.0, [P1], 35.0),
+        "save": (rd(40, 0.7), 12.0, 12.0, [], 35.0),
+        "better": (rd(40, 0.9), 12.0, 12.0, [P1], 35.0),
+        "worse": (rd(40, 0.5), 12.0, 12.0, [P1], 35.0),
+        "same": (rd(40, 0.72), 12.0, 12.0, [P1], 35.0),
+        "good": (rd(40, 0.8), 12.0, 12.0, [P1, P2], 20.0),
+        "saved": (rd(40, 0.8, A=20.0), 12.0, 12.0, [P1, dict(P2, pulse_A_deg=20.0)], 20.0)}.items()}
+    hint = move_advice(rd(40, 0.8, A=8.0), 12.0, 12.0, [P1], 35.0)["lines"]
+    nocal = move_advice(rd(40, 0.8, cal=False), 12.0, 12.0, [P1], 35.0)["lines"]
+    check("next-move advice", all(k == v for k, v in st_.items())
+          and any("25° → 8° since P1: the last move centred it" in x for x in hint)
+          and any("no reflector calibration" in x for x in nocal),
+          ", ".join(f"{k}->{v}" for k, v in st_.items()))
 
     # H10 reference: window heart rate from R-R arrivals, and the agreement gate in basic()
     h = H10Live()

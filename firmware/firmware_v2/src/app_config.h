@@ -15,13 +15,18 @@
  * At power-up the board waits APP_USB_DETECT_MS for a PC to set up the USB connection (enumeration).
  *   PC found -> PC mode: nothing is recorded automatically; use host/fw2.py (collect / start / session ...).
  *   no PC    -> APP_FIELD_MODE:
- *   2 = TIMED (default since 2026-11-24): one flash recording per power-up, no taps needed by the firmware:
- *       PRE  APP_TIMED_PRE_S  : IMU only - ~1 min sync walk, then still in the start position
- *       MAIN APP_TIMED_REC_S  : radar + PPG + IMU (the activity: static, walk or run)
- *       POST APP_TIMED_POST_S : IMU only - Omron reading, ~1 min sync walk
- *       then everything off, MCU in Stop mode. The host aligns the Polar H10 afterwards by matching the footsteps of
- *       the sync walks / the activity in the wrist IMU and the H10 accelerometer (host/sync_motion.py), so nothing
- *       touches the device. (Knocks against the H10 in PRE/POST still work too: sync_h10.py.)
+ *   2 = TIMED (default since 2026-11-24): one flash recording per power-up, no taps needed by the firmware.
+ *       Since 2.4.0 (2026-12-16): 2 min nothing + 30 s sync + 8 min activity + 30 s sync, all sensors throughout:
+ *       WAIT  APP_TIMED_WAIT_S : nothing recorded, sensors off (put the board on, start the H10 log)
+ *       MAIN  one continuous radar + PPG + IMU recording of APP_TIMED_SYNC_S + APP_TIMED_REC_S + APP_TIMED_SYNC_S,
+ *             with "PHASE" log lines at each boundary:
+ *               PHASE sync_start  APP_TIMED_SYNC_S : sync window (knocks against the H10)
+ *               PHASE activity    APP_TIMED_REC_S  : the activity (static, walk or run)
+ *               PHASE sync_end    APP_TIMED_SYNC_S : sync knocks again
+ *       then everything off, MCU in Stop mode.
+ *       PRE / POST (APP_TIMED_PRE_S / APP_TIMED_POST_S, IMU only, before / after MAIN) are the 2.3.0 protocol's
+ *       sync-walk phases; 0 = skipped (the default now). Footstep alignment (host/sync_motion.py) and knock
+ *       alignment (sync_h10.py) both work on the IMU of the recording.
  *   1 = TAP SESSION: APP_SESSION_ROUNDS rounds, each started by a triple tap the firmware detects:
  *       ARMED 1 --3 taps--> SETTLE (APP_SETTLE_S) --> ROUND 1 --> ARMED 2 ... ROUND 3 --> ARMED end --3 taps--> off.
  *       The IMU is recorded for the whole session; the taps (knocked against the H10) are the sync marks.
@@ -29,12 +34,12 @@
  * Recordings are appended in the flash; nothing is overwritten. Erasing happens only from "fw2.py collect". */
 #define APP_FIELD_MODE           2
 #define APP_USB_DETECT_MS        5000u
-#define APP_TIMED_PRE_S          120u    /* 2026-12-11 field protocol (static / walk / run, 8 min each): 2 + 8 + 2 min;
-                                            PRE and POST hold the sync walks and the end Omron reading (docs/
-                                            field_protocol.md). Earlier: 60 + 120 + 20 (walk tests 2026-12-11),
-                                            20 + 120 + 20 (2026-12-10), 20 + 60 + 20 (trial 2026-11-24) */
-#define APP_TIMED_REC_S          480u
-#define APP_TIMED_POST_S         120u
+#define APP_TIMED_WAIT_S         120u    /* 2026-12-16: 2 min with nothing recorded after power-up */
+#define APP_TIMED_SYNC_S         30u     /* 2026-12-16: sync window at the start and at the end of MAIN (all sensors) */
+#define APP_TIMED_REC_S          480u    /* the activity, 8 min. MAIN = 30 + 480 + 30 = 540 s ~ 516 MB at ~0.95 MB/s:
+                                            fits only an EMPTY flash (537 MB) - fw2.py collect after every session */
+#define APP_TIMED_PRE_S          0u      /* IMU-only phases of the 2.3.0 protocol (2 + 8 + 2 min, 2026-12-11; 2 + 2 + 1 */
+#define APP_TIMED_POST_S         0u      /* for the walk/run tests 2026-12-13); 0 = skipped */
 #define APP_SESSION_ROUNDS       3u
 #define APP_ROUND_S              {120u, 120u, 120u}            /* radar+PPG+IMU recording time of each round */
 #define APP_ROUND_NAMES          {"static", "walk", "dynamic"}  /* labels written into the data (one per round) */
@@ -164,6 +169,8 @@ _Static_assert(!APP_FIELD_MODE || APP_IMU_ENABLE, "battery recordings need the I
 _Static_assert(APP_FIELD_MODE <= 2u, "APP_FIELD_MODE must be 0, 1 or 2");
 _Static_assert(APP_TIMED_REC_S >= 1u && APP_TIMED_REC_S <= APP_REC_MAX_S, "APP_TIMED_REC_S out of range");
 _Static_assert(APP_TIMED_PRE_S <= 600u && APP_TIMED_POST_S <= 600u, "APP_TIMED_PRE_S / APP_TIMED_POST_S must be 0..600");
+_Static_assert(APP_TIMED_WAIT_S <= 600u && APP_TIMED_SYNC_S <= 300u, "APP_TIMED_WAIT_S must be 0..600, APP_TIMED_SYNC_S 0..300");
+_Static_assert(2u * APP_TIMED_SYNC_S + APP_TIMED_REC_S <= APP_REC_MAX_S, "MAIN (2 x APP_TIMED_SYNC_S + APP_TIMED_REC_S) too long");
 _Static_assert(APP_TAP_COUNT >= 2u && APP_TAP_COUNT <= 5u, "APP_TAP_COUNT must be 2..5");
 _Static_assert(APP_TAP_GAP_MIN_MS >= 50u && APP_TAP_GAP_MIN_MS < APP_TAP_GAP_MAX_MS, "tap gap limits inconsistent");
 _Static_assert(APP_TAP_GAP_MAX_MS <= APP_TAP_QUIET_MS, "APP_TAP_QUIET_MS must be >= APP_TAP_GAP_MAX_MS");

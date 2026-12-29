@@ -39,6 +39,7 @@ input { width:180px; } input[type=number] { width:64px; }
 kbd { font-family:inherit; font-size:11px; color:var(--text-secondary); border:1px solid var(--base); border-radius:3px; padding:0 4px; margin-left:4px; }
 .msg { min-height:20px; font-size:13px; margin:0 2px; }
 .msg.err { font-weight:600; }
+.advice-head { font-size:20px; font-weight:600; margin:2px 0 4px; }
 .hero { display:flex; align-items:baseline; gap:10px; font-variant-numeric:tabular-nums; }
 .hero .num { font-size:46px; font-weight:600; line-height:1.05; }
 .hero .unit { font-size:18px; color:var(--text-secondary); }
@@ -95,6 +96,12 @@ ol { margin:6px 0; padding-left:22px; } li { margin:3px 0; }
 <div class="msg" id="msg" role="status" aria-live="polite"></div>
 
 <section id="v-wrist">
+  <div class="card" id="advice-card"><h3>Next move</h3><div class="advice-head" id="adv-head">–</div>
+    <div class="progress" id="adv-prog" hidden><div></div></div><div class="readout" id="adv-lines"></div>
+    <div class="cap">Compares this position with your saved ones: beat regularity among clean readings (H10-checked with
+      <code>--h10</code>). One step = slide 2–3 mm along the strap, which moves the radar across the artery. After each move
+      press <b>R</b>, wait for the full window, then <b>M</b>. The angle hint only says whether a pair got closer to 0° (pulse
+      centred between its two antennas); which way is plus on the wrist is not known, so it never says left or right.</div></div>
   <div class="grid2">
     <div class="card"><h3>Pulse direction (best bin)</h3><div id="dir-hero"></div><div id="target"></div><div class="readout" id="angles"></div>
       <div class="cap">The dot is where the pulsating return comes from, as sin(angle) on pair A (RX1–RX3) and
@@ -171,6 +178,8 @@ ol { margin:6px 0; padding-left:22px; } li { margin:3px 0; }
   <li><b>Wrist.</b> Seated, forearm resting on the table, palm up. Place the radar over the radial artery (thumb side of the
     inner wrist, where you feel the pulse) with a 3 mm spacer and a strap. Hold still. After each move press <b>R</b> and wait
     about 12 s, then press <b>M</b> with a label. Move in small steps (2–3 mm, a little tilt).</li>
+  <li><b>Follow “Next move”.</b> It compares each position with the saved ones and says whether to save, keep going,
+    or go back.</li>
   <li><b>Choose.</b> Take the highest pulse score that holds steady, with coherence above about 0.8 and the dot near the centre.
     Record 60 s there. The command to analyse it offline appears above.</li>
 </ol>
@@ -585,8 +594,20 @@ ol { margin:6px 0; padding-left:22px; } li { margin:3px 0; }
     host.appendChild(h);
   }
 
+  function renderAdvice(A) {
+    const icon = {wait: '⏳ ', search: '✗ ', worse: '↩ ', same: '≈ ', better: '↑ ', save: '✓ ', saved: '★ ', good: '✓ '};
+    $('adv-head').textContent = A ? (icon[A.state] || '') + A.head : '–';
+    const pg = $('adv-prog');
+    pg.hidden = !A || A.state !== 'wait';
+    if (A && A.state === 'wait') pg.firstChild.style.width = (100 * A.progress).toFixed(0) + '%';
+    const box = $('adv-lines');
+    box.replaceChildren();
+    for (const t of (A ? A.lines : [])) { const d = document.createElement('div'); d.textContent = t; box.appendChild(d); }
+  }
+
   function renderWrist(S) {
     const R = S.result;
+    renderAdvice(S.advice);
     histChart(S);
     dirChart(S);
     h10Charts(S, R && !R.collecting ? R : null);

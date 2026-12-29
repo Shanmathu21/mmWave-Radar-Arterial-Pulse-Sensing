@@ -16,8 +16,9 @@
                                            session mode: tap the board 3x per round, or type t + Enter)
   python host/fw2.py tap                   one virtual tap gesture for a session waiting for taps
 
-Battery (no PC at power-up), default timed mode: 2 min IMU only (sync walk) -> 8 min radar + PPG + IMU ->
-2 min IMU only (Omron, sync walk) -> board off; then host/sync_motion.py aligns the Polar H10 from the footsteps.
+Battery (no PC at power-up), default timed mode (firmware 2.4.0): 2 min nothing recorded -> one radar + PPG + IMU
+recording of 30 s sync (knocks) + 8 min activity + 30 s sync (knocks) -> board off; the H10 is aligned from the
+knocks (sync_h10.py) or the footsteps (sync_motion.py). One session needs an EMPTY flash: collect after each.
 See README.md and docs/field_protocol.md for the procedure, the LED patterns and what to do on errors.
 
 Output: captures/<name><YYYYMMDD-HHMMSS>/  (RadarIfxAvian_00, Max86174_00, Bmi270_00, fyp_capture_info.json)
@@ -257,7 +258,7 @@ def main():
         keys = queue.Queue()
         threading.Thread(target=lambda: [keys.put(line.strip()) for line in sys.stdin], daemon=True).start()
         show = ("SESSION", "ARMED", "TAP", "SYNC", "SETTLE", "ROUND", "ERROR", "PWR", "REC stopped", "RADAR started", "PRE ",
-                "POST ",
+                "POST ", "WAIT ", "PHASE ",
                 "PPG started", "IMU started")
         t_pwr = 0
         try:

@@ -3,11 +3,13 @@
  * PC mode (as v1): "start" records radar + PPG + IMU for a set time into the NAND; "stop" ends it early.
  *
  * Battery TIMED recording (APP_FIELD_MODE 2, default) - one flash recording per power-up:
- *   PRE  (APP_TIMED_PRE_S)  : IMU only; status light 1 blink / 2 s, fast flicker in the last 10 s
- *   ROUND k=1 name=main     : radar + PPG + IMU for APP_TIMED_REC_S (status light = PPG LED, steady)
- *   POST (APP_TIMED_POST_S) : IMU only; 2 blinks / 2 s -> SESSION end -> flush -> Stop mode (LED off)
- *   The H10 is aligned by the host afterwards from the footsteps of the ~1 min sync walks in PRE and POST and of the
- *   activity itself (host/sync_motion.py); knocks against the H10 in PRE / POST also still work (sync_h10.py).
+ *   WAIT (APP_TIMED_WAIT_S) : nothing recorded, sensors off; status light 1 blink / 2 s, 5 Hz in the last 10 s
+ *   PRE  (APP_TIMED_PRE_S)  : IMU only (0 = skipped, the default since 2.4.0); same light as WAIT
+ *   ROUND k=1 name=main     : radar + PPG + IMU for SYNC + REC + SYNC s, one continuous recording (status light =
+ *                             PPG LED, steady), "PHASE sync_start / activity / sync_end" lines at the boundaries
+ *   POST (APP_TIMED_POST_S) : IMU only (0 = skipped); 2 blinks / 2 s -> SESSION end -> flush -> Stop mode (LED off)
+ *   The H10 is aligned by the host afterwards from the knocks in the two sync windows (sync_h10.py) or the
+ *   footsteps of the activity (host/sync_motion.py).
  *
  * Battery TAP SESSION (APP_FIELD_MODE 1, or "session" command for a bench test) - one flash recording:
  *   SESSION started -> IMU on for the whole session (taps and sync marks are in the data)
@@ -70,12 +72,14 @@ static struct {
 static const uint32_t IMU_ODR_HZ[16] = {0, 1, 2, 3, 6, 12, 25, 50, 100, 200, 400, 800, 1600, 3200, 0, 0};
 
 /* ---- session state ---- */
-enum { S_OFF, S_ARMED, S_SETTLE, S_ROUND, S_CLOSING, S_ERROR, S_PRE, S_POST };
-static const char *const S_NAME[] = {"off", "armed", "settle", "round", "closing", "error", "pre", "post"};
+enum { S_OFF, S_ARMED, S_SETTLE, S_ROUND, S_CLOSING, S_ERROR, S_PRE, S_POST, S_WAIT };
+static const char *const S_NAME[] = {"off", "armed", "settle", "round", "closing", "error", "pre", "post", "wait"};
 enum { E_NONE, E_FAULT, E_LOWBAT };
 static struct {
     int st, from_pc, err, led_ok, led_on, pc_mode, timed;
-    uint32_t pre_s, rec_s, post_s;    /* timed mode */
+    uint32_t wait_s, pre_s, sync_s, rec_s, post_s;   /* timed mode */
+    uint32_t phase;                   /* timed MAIN: next PHASE line to log (0 sync_start, 1 activity, 2 sync_end, 3 none) */
+    uint32_t need_mb, free_mb;        /* flash check at session start (logged when the recording begins) */
     uint32_t k;                       /* 1..ROUNDS: next/current round; ROUNDS+1: waiting for the closing gesture */
     uint32_t t_state_ms, t_vlog_ms, rounds_done, sync_marks;
     int vdda_mv;
@@ -85,7 +89,7 @@ static struct {
 
 static uint32_t n_rounds(void) { return SS.timed ? 1u : APP_SESSION_ROUNDS; }
 static const char *round_name(void) { return SS.timed ? "main" : ROUND_NAME[SS.k - 1u]; }
-static uint32_t round_s(void) { return SS.timed ? SS.rec_s : ROUND_S[SS.k - 1u]; }
+static uint32_t round_s(void) { return SS.timed ? 2u * SS.sync_s + SS.rec_s : ROUND_S[SS.k - 1u]; }
 
 static void log_cfg(void)
 {
@@ -104,8 +108,9 @@ static void log_cfg(void)
     log_printf("CFG ppg %s spf=%d i2c_khz=%u", pb, ppg_samples_per_frame(&g_ppg_cfg), (unsigned)APP_PPG_I2C_KHZ);
     log_printf("CFG imu odr_code=%u odr_hz=%lu acc_range=%u gyr_range=%u", APP_IMU_ODR,
                (unsigned long)IMU_ODR_HZ[APP_IMU_ODR & 15u], APP_IMU_ACC_RANGE, APP_IMU_GYR_RANGE);
-    log_printf("CFG field mode=%u (0 pc only, 1 tap session, 2 timed) timed_pre_s=%u timed_rec_s=%u timed_post_s=%u",
-               APP_FIELD_MODE, APP_TIMED_PRE_S, APP_TIMED_REC_S, APP_TIMED_POST_S);
+    log_printf("CFG field mode=%u (0 pc only, 1 tap session, 2 timed) timed_pre_s=%u timed_rec_s=%u timed_post_s=%u "
+               "timed_wait_s=%u timed_sync_s=%u", APP_FIELD_MODE, APP_TIMED_PRE_S, APP_TIMED_REC_S, APP_TIMED_POST_S,
+               APP_TIMED_WAIT_S, APP_TIMED_SYNC_S);
     log_printf("CFG session rounds=%u settle_s=%u armed_timeout_s=%u end_timeout_s=%u error_hold_s=%u",
                APP_SESSION_ROUNDS, APP_SETTLE_S, APP_ARMED_TIMEOUT_S, APP_END_TIMEOUT_S, APP_ERROR_HOLD_S);
     for (uint32_t i = 0; i < APP_SESSION_ROUNDS; i++)
@@ -279,8 +284,9 @@ static void led_pattern(uint32_t now)
         break;
     }
     case S_SETTLE: led(t % 200u < 100u); break;             /* 5 Hz: gesture accepted, take position */
-    case S_PRE:                                             /* 1 blink / 2 s; last 10 s: 5 Hz = radar starts soon */
-        if (t + 10000u >= SS.pre_s * 1000u) led(t % 200u < 100u);
+    case S_WAIT:                                            /* 1 blink / 2 s; last 10 s: 5 Hz = recording starts soon */
+    case S_PRE:
+        if (t + 10000u >= (SS.st == S_WAIT ? SS.wait_s : SS.pre_s) * 1000u) led(t % 200u < 100u);
         else led(t % 2000u < 150u);
         break;
     case S_POST: {                                          /* 2 blinks / 2 s: recording done, Omron + sync walk */
@@ -354,19 +360,23 @@ static void session_fail(int err, const char *what)
 {
     log_printf("ERROR %s (%s)", what, err == E_LOWBAT ? "low battery" : "fault");
     SS.err = err;
-    if (SS.st == S_OFF) set_state(S_CLOSING);              /* nothing was recorded yet */
+    if (SS.st == S_OFF || SS.st == S_WAIT) set_state(S_CLOSING);   /* nothing was recorded yet */
     else session_close(what);
 }
+
+static int session_rec_begin(void);
 
 int app_session_start(int from_pc, uint32_t pre_s, uint32_t rec_s, uint32_t post_s)
 {
     if (SS.st != S_OFF || A.active || A.stream || flashlog_recording()) { log_printf("SESSION refused: busy"); return -1; }
     SS.from_pc = from_pc;
     SS.timed = APP_FIELD_MODE != 1;                         /* bench command with field mode 0 -> timed too */
-    SS.pre_s = rec_s ? pre_s : APP_TIMED_PRE_S;             /* bench override (rec_s > 0), else app_config.h */
+    SS.wait_s = rec_s ? 0u : APP_TIMED_WAIT_S;              /* bench override (rec_s > 0): no WAIT, else app_config.h */
+    SS.pre_s = rec_s ? pre_s : APP_TIMED_PRE_S;
+    SS.sync_s = APP_TIMED_SYNC_S;
     SS.rec_s = rec_s ? rec_s : APP_TIMED_REC_S;
     SS.post_s = rec_s ? post_s : APP_TIMED_POST_S;
-    if (SS.rec_s > APP_REC_MAX_S || SS.pre_s > 600u || SS.post_s > 600u) { log_printf("SESSION refused: bad times"); return -1; }
+    if (2u * SS.sync_s + SS.rec_s > APP_REC_MAX_S || SS.pre_s > 600u || SS.post_s > 600u) { log_printf("SESSION refused: bad times"); return -1; }
     SS.err = E_NONE;
     SS.k = 1;
     SS.rounds_done = 0;
@@ -386,7 +396,7 @@ int app_session_start(int from_pc, uint32_t pre_s, uint32_t rec_s, uint32_t post
         if (ROUND_S[i] == 0u || ROUND_S[i] > APP_REC_MAX_S) { session_fail(E_FAULT, "APP_ROUND_S value out of range"); return -3; }
         secs += ROUND_S[i];
     }
-    if (SS.timed) secs = SS.rec_s;
+    if (SS.timed) secs = 2u * SS.sync_s + SS.rec_s;
     if (bps == 0 || bps > APP_FLASH_MAX_BPS) { session_fail(E_FAULT, "radar settings invalid or too fast for the flash"); return -3; }
     uint64_t idle_s = SS.timed ? SS.pre_s + SS.post_s : 300u * (APP_SESSION_ROUNDS + 1u);           /* ~5 min per wait */
     uint64_t need = (uint64_t)bps * secs + (uint64_t)idle_bps * idle_s;
@@ -397,19 +407,39 @@ int app_session_start(int from_pc, uint32_t pre_s, uint32_t rec_s, uint32_t post
         session_fail(E_FAULT, "flash full");
         return -4;
     }
+    SS.need_mb = (uint32_t)(need >> 20);
+    SS.free_mb = (uint32_t)(free_b >> 20);
+    if (SS.timed && SS.wait_s) {                            /* every check done: a problem shows at power-up */
+        set_state(S_WAIT);
+        log_printf("WAIT %lu s: nothing recorded - put the board on, start the H10 log", (unsigned long)SS.wait_s);
+        return 0;
+    }
+    return session_rec_begin();
+}
+
+static void round_start(void);
+
+/* the flash recording of the session: from here on every log line and sample is in the flash */
+static int session_rec_begin(void)
+{
     if (flashlog_rec_start(0)) { session_fail(E_FAULT, "flash recorder did not start"); return -5; }
     set_state(S_ARMED);                                     /* recording from here on */
     log_printf("SESSION started from=%s mode=%s rounds=%lu total_round_s=%lu pre_s=%lu post_s=%lu est_mb=%lu free_mb=%lu vdda_mv=%d",
-               from_pc ? "pc" : "battery", SS.timed ? "timed" : "taps", (unsigned long)n_rounds(), (unsigned long)secs,
-               (unsigned long)(SS.timed ? SS.pre_s : 0u), (unsigned long)(SS.timed ? SS.post_s : 0u),
-               (unsigned long)(need >> 20), (unsigned long)(free_b >> 20), SS.vdda_mv);
+               SS.from_pc ? "pc" : "battery", SS.timed ? "timed" : "taps", (unsigned long)n_rounds(),
+               (unsigned long)(SS.timed ? round_s() : 0u), (unsigned long)(SS.timed ? SS.pre_s : 0u),
+               (unsigned long)(SS.timed ? SS.post_s : 0u), (unsigned long)SS.need_mb, (unsigned long)SS.free_mb, SS.vdda_mv);
+    if (SS.timed)
+        log_printf("SESSION timed wait_s=%lu sync_s=%lu rec_s=%lu: MAIN = sync_start + activity + sync_end, all sensors",
+                   (unsigned long)SS.wait_s, (unsigned long)SS.sync_s, (unsigned long)SS.rec_s);
     log_cfg();
     A.imu_on = imu_probe() == 0 && imu_start(APP_IMU_ODR, APP_IMU_ACC_RANGE, APP_IMU_GYR_RANGE) == 0;
     if (!A.imu_on) { session_fail(E_FAULT, "IMU failed to start"); return -6; }
-    if (SS.timed) {
+    if (SS.timed && SS.pre_s) {
         set_state(S_PRE);
         log_printf("PRE %lu s: IMU only - sync walk (~1 min) now, then still in the start position",
                    (unsigned long)SS.pre_s);
+    } else if (SS.timed) {
+        round_start();
     } else {
         imu_set_sink(tap_sink);
         arm();
@@ -428,6 +458,21 @@ static void round_start(void)
     if (APP_RADAR_ENABLE && !fail) { A.radar_on = radar_start(&APP_RADAR) == 0; fail |= !A.radar_on; }
     if (fail) { session_fail(E_FAULT, APP_PPG_ENABLE && !A.ppg_on ? "PPG failed to start" : "radar failed to start"); return; }
     SS.t_state_ms = HAL_GetTick();                         /* duration counts from when the sensors run */
+    SS.phase = 0;
+}
+
+/* timed MAIN: log each phase boundary once (the sensors keep running; the host splits on these lines) */
+static void phase_poll(uint32_t elapsed_ms)
+{
+    static const char *const NAME[] = {"sync_start", "activity", "sync_end"};
+    const uint32_t start_s[] = {0u, SS.sync_s, SS.sync_s + SS.rec_s};
+    const uint32_t dur_s[] = {SS.sync_s, SS.rec_s, SS.sync_s};
+    while (SS.phase < 3u && elapsed_ms >= start_s[SS.phase] * 1000u) {
+        if (dur_s[SS.phase])
+            log_printf("PHASE %s start_s=%lu dur_s=%lu", NAME[SS.phase], (unsigned long)start_s[SS.phase],
+                       (unsigned long)dur_s[SS.phase]);
+        SS.phase++;
+    }
 }
 
 static void log_burst(const tap_result_t *r)
@@ -454,7 +499,10 @@ static void session_poll(void)
         log_printf("PWR vdda_mv=%d pvd_low=%d", SS.vdda_mv, pvd);
         int stop = pvd || (SS.vdda_mv > 0 && SS.vdda_mv < (int)APP_VDDA_STOP_MV);
         int no_start = SS.vdda_mv > 0 && SS.vdda_mv < (int)APP_VDDA_START_MIN_MV;
-        if (stop || (no_start && (SS.st == S_ARMED || SS.st == S_SETTLE || SS.st == S_PRE))) { session_fail(E_LOWBAT, "supply below limit"); return; }
+        if (stop || (no_start && (SS.st == S_ARMED || SS.st == S_SETTLE || SS.st == S_PRE || SS.st == S_WAIT))) {
+            session_fail(E_LOWBAT, "supply below limit");
+            return;
+        }
     }
     if ((SS.st == S_ARMED || SS.st == S_SETTLE || SS.st == S_ROUND || SS.st == S_PRE || SS.st == S_POST) &&
         !flashlog_recording()) {
@@ -499,11 +547,16 @@ static void session_poll(void)
     case S_SETTLE:
         if (now - SS.t_state_ms >= APP_SETTLE_S * 1000u) round_start();
         break;
+    case S_WAIT:
+        if (now - SS.t_state_ms >= SS.wait_s * 1000u) session_rec_begin();
+        break;
     case S_PRE:
         if (now - SS.t_state_ms >= SS.pre_s * 1000u) round_start();
         break;
     case S_ROUND:
+        if (SS.timed) phase_poll(now - SS.t_state_ms);
         if (now - SS.t_state_ms >= round_s() * 1000u) {
+            if (SS.timed && !SS.post_s) { session_close("time"); break; }   /* session_close stops the round */
             round_stop("time");
             if (SS.timed) {
                 set_state(S_POST);
@@ -629,5 +682,6 @@ static void enter_low_power(void)
 void app_idle(void)
 {
     /* sleep until the next interrupt (SysTick 1 ms, IMU data-ready, USB) while only the IMU is recorded */
-    if (SS.st == S_ARMED || SS.st == S_SETTLE || SS.st == S_ERROR || SS.st == S_PRE || SS.st == S_POST) __WFI();
+    if (SS.st == S_ARMED || SS.st == S_SETTLE || SS.st == S_ERROR || SS.st == S_PRE || SS.st == S_POST || SS.st == S_WAIT)
+        __WFI();
 }

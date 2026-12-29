@@ -5,6 +5,7 @@
   python host/h10_logger.py                         connect to the first "Polar H10", log until Ctrl+C
   python host/h10_logger.py --name 1A2B3C4D -t 900  pick one strap by its ID, stop after 15 min
   python host/h10_logger.py --no-acc / --no-ecg     HR only (or one stream fewer)
+  (background run: create an empty file named STOP in the output folder for a clean stop)
 
 Replaces the Polar Sensor Logger phone app for the H10 side of a session. Output (default captures/h10_<time>/):
   H10_<time>_ECG.txt  ';' separated: Phone timestamp; sensor timestamp [ns]; ecg [uV]        (130 Hz)
@@ -118,10 +119,13 @@ class StreamFile:
         n = len(samples)
         if not n:
             return
+        step = 1e9 / self.fs
         if self.last_ts is not None and 0 < ts_last - self.last_ts < 2_000_000_000:
-            step = (ts_last - self.last_ts) / n
-        else:
-            step = 1e9 / self.fs
+            measured = (ts_last - self.last_ts) / n
+            # a lost BLE packet before this one makes "measured" several times too long (2026-12-16: 36 ACC samples
+            # stretched to 24.8 ms each); then keep the nominal spacing so the gap shows before this packet
+            if measured < 1.2 * step:
+                step = measured
         for i, s in enumerate(samples):
             vals = s if isinstance(s, list) else [s]
             self.f.write(f"{phone};{round(ts_last - (n - 1 - i) * step)};" + ";".join(map(str, vals)) + "\n")
@@ -250,6 +254,16 @@ async def run(a):
                 for m in want:
                     await cl.write_gatt_char(PMD_CP, START[m], response=True)
                     r = await asyncio.wait_for(cp_resp.get(), 10)
+                    if len(r) >= 4 and r[0] == 0xF0 and r[3] == 6:
+                        # "already in state": a stream left running (earlier link / phone app). 2026-12-16 ACC was
+                        # refused like this while ECG started; stop it and start again once.
+                        print(f"  {STREAM_NAME[m]}: already running on the H10 - stopping it and starting again")
+                        await cl.write_gatt_char(PMD_CP, bytes([0x03, m]), response=True)
+                        with contextlib.suppress(asyncio.TimeoutError):   # no reply seen 2026-12-16; go on anyway
+                            await asyncio.wait_for(cp_resp.get(), 3)
+                        await asyncio.sleep(0.5)
+                        await cl.write_gatt_char(PMD_CP, START[m], response=True)
+                        r = await asyncio.wait_for(cp_resp.get(), 10)
                     if len(r) >= 4 and r[0] == 0xF0 and r[3] != 0:
                         print(f"  {STREAM_NAME[m]}: H10 refused the start ({CP_ERRORS.get(r[3], r[3])})")
                     else:
@@ -264,8 +278,15 @@ async def run(a):
 
             t0 = time.monotonic()
             try:
+                stop_file = os.path.join(out, "STOP")
                 while a.time is None or time.monotonic() - t0 < a.time:
                     await asyncio.sleep(1)
+                    for f in [hr_file, *files.values()]:  # on disk every second: a killed run keeps its data
+                        f.f.flush()
+                    if os.path.exists(stop_file):         # clean stop without Ctrl+C (background runs)
+                        os.remove(stop_file)
+                        print("\nSTOP file found - stopping")
+                        break
                     if cl.is_connected:
                         lost["t"] = None
                     elif lost["t"] is None:
